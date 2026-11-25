@@ -8,8 +8,10 @@ in `touch.revampedElements` and selected by `touch.layout`.
 
 The revamped layout uses Ballefroide's original art from
 [issue #65](https://github.com/RohanBhattacharyya/oSBM/issues/65). Controls are
-hidden on the title screen. Opening an inventory or other window hides and
-releases the right-hand controls, leaving ordinary pointer input for the UI.
+hidden on the title screen; title and character menus use direct taps and
+drags regardless of the selected layout, overlay or gameplay gesture settings.
+Opening an inventory or other window hides and releases the right-hand
+controls, leaving ordinary pointer input for the UI.
 
 - The aim-mode button cycles **left hand → right hand → both → aim only**.
   Deflecting the aim stick uses the selected hand(s); releasing it stops them.

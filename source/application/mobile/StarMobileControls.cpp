@@ -775,11 +775,13 @@ public:
   void beginFrame() {
     ++m_inputFrame;
     m_generatedEvents.clear();
-    if (!overlayEnabled())
+    if (m_gameplayActive && !overlayEnabled())
       cancelAll();
   }
 
   void endFrame() {
+    if (!overlayEnabled())
+      return;
     emitActionEdges();
     updateAimAttack();
   }
@@ -808,7 +810,7 @@ public:
   }
 
   bool processSdlEvent(SDL_Event const& event) {
-    if (!overlayEnabled())
+    if (m_gameplayActive && !overlayEnabled())
       return false;
 
     if (event.type != SDL_EVENT_FINGER_DOWN
@@ -817,6 +819,11 @@ public:
         && event.type != SDL_EVENT_FINGER_CANCELED) {
       return false;
     }
+
+    // The host forwards external mouse events in menus. Translating SDL's
+    // synthesized fingers from that mouse would duplicate its clicks.
+    if (!m_gameplayActive && event.tfinger.touchID == SDL_MOUSE_TOUCHID)
+      return false;
 
     Vec2F pos = toScreen(event.tfinger.x, event.tfinger.y);
     uint64_t finger = event.tfinger.fingerID;
@@ -1281,7 +1288,7 @@ private:
     state.downTimeMs = Time::monotonicMilliseconds();
 
     bool claimedControl = false;
-    for (unsigned pass = 0; pass < (m_config.revamped ? 2u : 1u) && !claimedControl; ++pass) {
+    for (unsigned pass = 0; m_gameplayActive && pass < (m_config.revamped ? 2u : 1u) && !claimedControl; ++pass) {
       for (auto const& element : m_elements) {
         if (m_config.revamped && ((element.kind == MobileTouchElementKind::Button) != (pass == 0)))
           continue;
@@ -1337,7 +1344,9 @@ private:
 
     if (claimedControl) {
       // already assigned above
-    } else if (m_interfaceObstructed && m_config.revamped) {
+    } else if (!m_gameplayActive || (m_interfaceObstructed && m_config.revamped)) {
+      // Title/character menus always use absolute pointer input, independent
+      // of gameplay layout, gesture bindings and the overlay preference.
       state.role = FingerRole::UiPointer;
       emitMouseMove(pos);
       setMouseOwner(strf("uiTouch{}", finger), MouseButton::Left, true);

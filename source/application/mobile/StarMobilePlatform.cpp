@@ -4911,11 +4911,13 @@ private:
 
     SDL_Event event;
     m_touchAdapter->beginFrame();
-    m_touchAdapter->setGameplayActive(g_mobileGameplayActive.load(std::memory_order_relaxed));
+    bool gameplayActive = g_mobileGameplayActive.load(std::memory_order_relaxed);
+    m_touchAdapter->setGameplayActive(gameplayActive);
     m_touchAdapter->setInterfaceObstructed(g_mobileInterfaceObstructed.load(std::memory_order_relaxed));
     m_touchAdapter->setHotbarGroup(g_mobileHotbarGroup.load(std::memory_order_relaxed));
     m_touchAdapter->setFacingLeft(g_mobileFacingLeft.load(std::memory_order_relaxed));
     bool overlayEnabled = m_touchAdapter->overlayEnabled();
+    bool touchInputEnabled = !gameplayActive || overlayEnabled;
     ImGuiIO* io = overlayEnabled ? &ImGui::GetIO() : nullptr;
     if (m_gamepadAdapter)
       m_gamepadAdapter->beginFrame();
@@ -4963,12 +4965,15 @@ private:
         continue;
       }
 
-      if (overlayEnabled && shouldCancelMobileTouchState(event))
+      if (touchInputEnabled && shouldCancelMobileTouchState(event))
         m_touchAdapter->cancelAll();
 
       if (m_touchAdapter->processSdlEvent(event))
         continue;
-      if (overlayEnabled && touchDerivedMouse)
+      // Raw finger events own menu input too, with safe-area/render scaling.
+      // Mixing SDL's window-coordinate mouse stream with the adapter would
+      // duplicate clicks and overwrite the tracked cursor position.
+      if (touchInputEnabled && touchDerivedMouse)
         continue;
 
       Maybe<InputEvent> input;

@@ -10,7 +10,7 @@ KeyMod noMods() { return KeyMod::NoMod; }
 }
 using namespace Star;
 
-TEST(MobileControls, MenusReleaseHeldKeysAndReturnTouchToSdl) {
+TEST(MobileControls, MenusReleaseHeldKeysAndUsePointerInputWithoutOverlay) {
   Vec2U size{1000, 500};
   MobileTouchInputAdapter adapter(&size);
   MobileTouchConfig config;
@@ -38,10 +38,71 @@ TEST(MobileControls, MenusReleaseHeldKeysAndReturnTouchToSdl) {
   adapter.setGameplayActive(false);
   adapter.appendGeneratedEvents(events);
   EXPECT_FALSE(adapter.overlayEnabled());
-  EXPECT_FALSE(adapter.processSdlEvent(down));
+  EXPECT_TRUE(adapter.processSdlEvent(down));
   EXPECT_TRUE(events.any([](auto const& e) { return e.template is<KeyUpEvent>(); }));
   adapter.setGameplayActive(true);
   EXPECT_TRUE(adapter.overlayEnabled());
+}
+
+TEST(MobileControls, MenuTapsIgnoreGameplaySettingsAndKeepScaledReleasePosition) {
+  for (bool revamped : {true, false}) {
+    for (bool enabled : {true, false}) {
+      Vec2U size{2200, 1200};
+      Vec2U renderSize{1000, 500};
+      SafeAreaInsets safeArea{100, 100, 100, 100};
+      MobileTouchInputAdapter adapter(&size, &renderSize, nullptr, &safeArea);
+      MobileTouchConfig config;
+      config.revamped = revamped;
+      config.enabled = enabled;
+      config.directTouchGestures = enabled;
+      config.directTouchGestureMode = DirectTouchGestureMode::Touchpad;
+      config.directTouchSingleAction = keyAction(Key::W);
+      adapter.setConfig(config);
+      adapter.setGameplayActive(false);
+      MobileTouchElement button;
+      button.id = "hidden-button";
+      button.position = {0.5f, 0.5f};
+      button.action = keyAction(Key::Space);
+      adapter.setElements({button});
+      EXPECT_FALSE(adapter.overlayEnabled());
+
+      auto finger = [&](SDL_EventType type, float x) {
+        adapter.beginFrame();
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.fingerID = 1;
+        event.tfinger.x = x;
+        event.tfinger.y = 0.5f;
+        EXPECT_TRUE(adapter.processSdlEvent(event));
+        adapter.endFrame();
+        List<InputEvent> events;
+        adapter.appendGeneratedEvents(events);
+        return events;
+      };
+      auto events = finger(SDL_EVENT_FINGER_DOWN, 0.5f);
+      ASSERT_EQ(2u, events.size());
+      EXPECT_EQ(Vec2F(500, 250), events[0].get<MouseMoveEvent>().mousePosition);
+      auto down = events[1].get<MouseButtonDownEvent>();
+      EXPECT_EQ(MouseButton::Left, down.mouseButton);
+      EXPECT_EQ(Vec2F(500, 250), down.mousePosition);
+
+      events = finger(SDL_EVENT_FINGER_MOTION, 0.75f);
+      ASSERT_EQ(1u, events.size());
+      EXPECT_EQ(Vec2F(775, 250), events[0].get<MouseMoveEvent>().mousePosition);
+      events = finger(SDL_EVENT_FINGER_UP, 0.75f);
+      ASSERT_EQ(2u, events.size());
+      EXPECT_EQ(Vec2F(775, 250), events[0].get<MouseMoveEvent>().mousePosition);
+      auto up = events[1].get<MouseButtonUpEvent>();
+      EXPECT_EQ(MouseButton::Left, up.mouseButton);
+      EXPECT_EQ(Vec2F(775, 250), up.mousePosition);
+
+      adapter.beginFrame();
+      adapter.endFrame();
+      events.clear();
+      adapter.appendGeneratedEvents(events);
+      EXPECT_TRUE(events.empty());
+    }
+  }
 }
 
 TEST(MobileControls, GameplayDoesNotOverrideDisabledTouchPreference) {
@@ -53,6 +114,57 @@ TEST(MobileControls, GameplayDoesNotOverrideDisabledTouchPreference) {
   adapter.setGameplayActive(false);
   adapter.setGameplayActive(true);
   EXPECT_FALSE(adapter.overlayEnabled());
+  SDL_Event event{};
+  event.type = SDL_EVENT_FINGER_DOWN;
+  EXPECT_FALSE(adapter.processSdlEvent(event));
+}
+
+TEST(MobileControls, MenuPointerReleasesOnCancelAndGameplayTransition) {
+  for (bool enterGameplay : {true, false}) {
+    Vec2U size{1000, 500};
+    MobileTouchInputAdapter adapter(&size);
+    adapter.setGameplayActive(false);
+    SDL_Event event{};
+    event.type = SDL_EVENT_FINGER_DOWN;
+    event.tfinger.fingerID = 1;
+    event.tfinger.x = event.tfinger.y = 0.5f;
+    adapter.beginFrame();
+    ASSERT_TRUE(adapter.processSdlEvent(event));
+    List<InputEvent> events;
+    adapter.appendGeneratedEvents(events);
+    adapter.beginFrame();
+    if (enterGameplay)
+      adapter.setGameplayActive(true);
+    else
+      adapter.cancelAll();
+    events.clear();
+    adapter.appendGeneratedEvents(events);
+    ASSERT_EQ(1u, events.size());
+    EXPECT_EQ(MouseButton::Left, events[0].get<MouseButtonUpEvent>().mouseButton);
+    adapter.beginFrame();
+    event.type = SDL_EVENT_FINGER_UP;
+    adapter.processSdlEvent(event);
+    events.clear();
+    adapter.appendGeneratedEvents(events);
+    EXPECT_TRUE(events.empty());
+    EXPECT_EQ(enterGameplay, adapter.overlayEnabled());
+  }
+}
+
+TEST(MobileControls, MouseSynthesizedFingersDoNotDuplicatePointerInput) {
+  Vec2U size{1000, 500};
+  MobileTouchInputAdapter adapter(&size);
+  adapter.setGameplayActive(false);
+  SDL_Event event{};
+  event.type = SDL_EVENT_FINGER_DOWN;
+  event.tfinger.touchID = SDL_MOUSE_TOUCHID;
+  event.tfinger.fingerID = 1;
+  event.tfinger.x = event.tfinger.y = 0.5f;
+  adapter.beginFrame();
+  EXPECT_FALSE(adapter.processSdlEvent(event));
+  List<InputEvent> events;
+  adapter.appendGeneratedEvents(events);
+  EXPECT_TRUE(events.empty());
 }
 
 TEST(MobileControls, TouchpadCanAimWhileAnotherFingerHoldsAttack) {
