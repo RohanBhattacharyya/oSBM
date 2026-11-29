@@ -48,6 +48,7 @@ private:
   Json m_baseConfig;
   float m_layoutScale = 1.0f;
   unsigned m_fullLayoutWidth = 0;
+  unsigned m_fullLayoutHeight = 0;
 
   Vec2I m_actionBarSelectOffset;
   StringList m_switchSounds;

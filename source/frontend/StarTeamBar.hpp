@@ -79,6 +79,8 @@ protected:
   virtual void update(float dt) override;
 
 private:
+  // Requested HUD enlargement (bundled oSBM HUD), applied as a render scale.
+  float m_hudScale = 1.0f;
   void updatePlayerResources();
 
   void inviteButton();

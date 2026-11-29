@@ -1,4 +1,5 @@
 #include "StarTeamBar.hpp"
+#include "StarHudLayout.hpp"
 #include "StarMainInterface.hpp"
 #include "StarJsonExtra.hpp"
 #include "StarRoot.hpp"
@@ -39,12 +40,16 @@ TeamBar::TeamBar(MainInterface* mainInterface, UniverseClientPtr client) {
   reader.registerCallback("showSelfMenu", [this](Widget*) {
       if (!m_client->teamClient()->isMemberOfTeam())
         return;
-      auto position = jsonToVec2I(Root::singleton().assets()->json("/interface/windowconfig/teambar.config:selfMenuOffset"));
+      // The offset is in this (possibly render-scaled) pane's units; the menu
+      // is an ordinary pane at the plain interface scale.
+      auto offset = jsonToVec2F(Root::singleton().assets()->json("/interface/windowconfig/teambar.config:selfMenuOffset"));
+      Vec2I position = Vec2I::round(offset * renderScale());
       position[1] += windowHeight() / m_guiContext->interfaceScale();
       showMemberMenu(m_client->mainPlayer()->clientContext()->playerUuid(), position);
     });
 
   reader.construct(assets->json("/interface/windowconfig/teambar.config:paneLayout"), this);
+  m_hudScale = assets->json("/interface/windowconfig/teambar.config").getFloat("osbmRenderScale", 1.0f);
 
   m_healthBar = fetchChild<ProgressWidget>("healthBar");
   m_energyBar = fetchChild<ProgressWidget>("energyBar");
@@ -83,6 +88,9 @@ void TeamBar::acceptInvitation(Uuid const& inviterUuid) {
 
 void TeamBar::update(float dt) {
   Pane::update(dt);
+
+  if (m_hudScale != 1.0f)
+    setRenderScale(pixelAlignedScale(m_hudScale, m_guiContext->interfaceScale()));
 
   updatePlayerResources();
 
@@ -182,7 +190,7 @@ void TeamBar::buildTeamBar() {
 
       reader.registerCallback("showMemberMenu", [this](Widget* widget) {
           auto position = widget->screenPosition() + jsonToVec2I(Root::singleton().assets()->json("/interface/windowconfig/teambar.config:memberMenuOffset"));
-          showMemberMenu(Uuid(widget->parent()->data().toString()), position);
+          showMemberMenu(Uuid(widget->parent()->data().toString()), Vec2I::round(Vec2F(position) * renderScale()));
         });
 
       reader.construct(assets->json("/interface/windowconfig/teambar.config:entry"), cell.get());

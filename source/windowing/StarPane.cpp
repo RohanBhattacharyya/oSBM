@@ -336,6 +336,14 @@ Vec2I Pane::anchorOffset() const {
   return m_anchorOffset;
 }
 
+float Pane::renderScale() const {
+  return m_renderScale;
+}
+
+void Pane::setRenderScale(float renderScale) {
+  m_renderScale = renderScale > 0.0f ? renderScale : 1.0f;
+}
+
 void Pane::setAnchorOffset(Vec2I anchorOffset) {
   m_anchorOffset = anchorOffset;
 }

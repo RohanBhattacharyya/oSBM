@@ -853,16 +853,17 @@ TEST(LuaTest, BundledHudPatchesRunInAssetSandbox) {
   auto actionBar = patch("interface/windowconfig/actionbar.config.patch.lua", JsonObject{
     {"paneLayout", layout}, {"actionBarSelectOffset", JsonArray{-1, -1}}, {"countMidAnchor", JsonArray{10, -6}}});
   EXPECT_TRUE(actionBar.queryBool("osbmResponsive"));
-  EXPECT_EQ(1.25f, actionBar.queryFloat("paneLayout.slot.itemScale"));
-  EXPECT_EQ(20, actionBar.query("paneLayout.slot.position[0]").toInt());
-  auto bottomBar = patch("interface/windowconfig/actionbarbottom.config.patch.lua", JsonObject{{"paneLayout", layout}});
-  EXPECT_EQ(1.25f, bottomBar.queryFloat("paneLayout.slot.itemScale"));
+  EXPECT_EQ(1.25f, actionBar.queryFloat("osbmRenderScale"));
+  // The art and layout are left alone; enlargement is a render scale.
+  EXPECT_EQ(16, actionBar.query("paneLayout.slot.position[0]").toInt());
+  EXPECT_EQ("/slot.png", actionBar.queryString("paneLayout.slot.backingImage"));
   auto teamBar = patch("interface/windowconfig/teambar.config.patch.lua", JsonObject{
     {"paneLayout", layout}, {"entry", JsonObject{}}, {"memberPortraitScale", 1.5f}, {"memberSize", 38},
     {"memberSpacing", 1}, {"memberMenuOffset", JsonArray{29, -15}}, {"selfMenuOffset", JsonArray{31, -78}},
     {"foodBarFlashOverlay", "/food.png"}});
-  EXPECT_EQ(2.25f, teamBar.queryFloat("paneLayout.portrait.scale"));
-  EXPECT_EQ(57, teamBar.getInt("memberSize"));
+  EXPECT_EQ(1.5f, teamBar.queryFloat("osbmRenderScale"));
+  EXPECT_EQ(1.5f, teamBar.queryFloat("paneLayout.portrait.scale"));
+  EXPECT_EQ(38, teamBar.getInt("memberSize"));
   auto mainBar = patch("interface.config.patch.lua", JsonObject{
     {"mainBar", JsonObject{{"size", JsonArray{22, 165}}, {"codex", JsonObject{{"base", "/codex.png"}, {"pos", JsonArray{0, 0}}}},
       {"craft", JsonObject{{"pos", JsonArray{0, 0}}}}, {"inventory", JsonObject{{"base", "/inventory.png"}}}}},

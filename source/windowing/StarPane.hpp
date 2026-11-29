@@ -84,6 +84,13 @@ public:
   PaneAnchor anchor();
   void setAnchor(PaneAnchor anchor);
   Vec2I anchorOffset() const;
+
+  // Extra scale applied on top of the interface scale while this pane is
+  // positioned, rendered and receives input (see PaneManager). Scaling at
+  // render time keeps pixel art uniform, unlike resampling the art itself
+  // by a fractional factor.
+  float renderScale() const;
+  void setRenderScale(float renderScale);
   void setAnchorOffset(Vec2I anchorOffset);
   bool hasDisplayed() const;
 
@@ -128,6 +135,7 @@ protected:
 
   PaneAnchor m_anchor;
   Vec2I m_anchorOffset;
+  float m_renderScale = 1.0f;
   bool m_hasDisplayed;
 
   List<pair<String, AudioInstancePtr>> m_playingSounds;

@@ -107,10 +107,17 @@ private:
 
   Vec2I windowSize() const;
   Vec2I calculatePaneOffset(PanePtr const& pane) const;
+  // Applies a pane's render scale to the GUI context for the guard's
+  // lifetime (positioning, rendering and input all read the context scale).
+  function<void()> applyPaneScale(PanePtr const& pane) const;
+  // Interface position (at the unscaled interface scale) in pane units.
+  Vec2I panePosition(PanePtr const& pane, Vec2I const& position) const;
+  // Mouse events with positions mapped into a render-scaled pane's space.
+  InputEvent paneEvent(PanePtr const& pane, InputEvent const& event) const;
   Vec2I calculateNewInterfacePosition(PanePtr const& pane, float interfaceScaleRatio) const;
   bool dismiss(PanePtr const& pane);
   bool handleUiNavigation(UiNavigationDirection direction);
-  void collectUiNavigationCandidates(Widget* widget, List<UiNavigationCandidate>& candidates, bool includeSelf, Maybe<RectI> selectableAncestorRect = {}) const;
+  void collectUiNavigationCandidates(Widget* widget, List<UiNavigationCandidate>& candidates, bool includeSelf, Maybe<RectI> selectableAncestorRect = {}, float scale = 1.0f) const;
   bool uiNavigationCandidateWidget(Widget* widget) const;
   Maybe<UiNavigationCandidate> chooseUiNavigationCandidate(List<UiNavigationCandidate> const& candidates, UiNavigationDirection direction) const;
   Vec2I uiNavigationOrigin(UiNavigationDirection direction) const;

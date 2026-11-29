@@ -28,6 +28,7 @@ ActionBar::ActionBar(MainInterfacePaneManager* paneManager, PlayerPtr player) {
   m_baseConfig = assets->json("/interface/windowconfig/actionbar.config");
   constructLayout(1.0f);
   m_fullLayoutWidth = size()[0];
+  m_fullLayoutHeight = size()[1];
 }
 
 void ActionBar::constructLayout(float scale) {
@@ -208,15 +209,56 @@ bool ActionBar::sendEvent(InputEvent const& event) {
 }
 
 void ActionBar::update(float) {
-  if (m_baseConfig.getBool("osbmResponsive", false)) {
-    float scale = mobileHotbarScale(context()->windowInterfaceSize()[0], m_fullLayoutWidth);
-    if (std::abs(scale - m_layoutScale) > 0.001f)
-      constructLayout(scale);
+  // The bundled oSBM HUD enlarges the hotbar (osbmRenderScale) and fits it
+  // into the top band beside the player HUD (osbmResponsive). Both are done
+  // with the pane's render scale rather than by resampling the layout art,
+  // so pixels stay uniform; the scale is pixel-aligned where possible.
+  float hudScale = m_baseConfig.getFloat("osbmRenderScale", 1.0f);
+  bool responsive = m_baseConfig.getBool("osbmResponsive", false);
+  if (hudScale != 1.0f || responsive) {
+    float baseScale = context()->interfaceScale();
+    Vec2F window = Vec2F(context()->windowSize()) / baseScale;
+    float scale = pixelAlignedScale(hudScale, baseScale);
+    if (responsive && anchor() == PaneAnchor::CenterTop) {
+      // Measure how far the player HUD actually reaches into the top band
+      // the hotbar occupies (in plain interface units); modded and scaled
+      // team bars differ in width.
+      float leftInset = 8.0f;
+      float rightInset = 88.0f;
+      if (auto teamBar = m_paneManager->registeredPane(MainInterfacePanes::TeamBar)) {
+        if (m_paneManager->registeredPaneIsDisplayed(MainInterfacePanes::TeamBar)) {
+          float teamScale = teamBar->renderScale();
+          float bandBottom = window[1] - m_fullLayoutHeight * hudScale - 4.0f;
+          for (size_t i = 0; i < teamBar->numChildren(); ++i) {
+            auto child = teamBar->getChildNum(i);
+            if (!child || !child->active())
+              continue;
+            RectF rect = RectF(child->screenBoundRect()).scaled(teamScale);
+            // Some widgets (the portrait) report sizes unrelated to what they
+            // draw; the player HUD itself always sits in the left half.
+            if (!rect.isEmpty() && rect.yMax() > bandBottom && rect.xMax() <= window[0] / 2)
+              leftInset = std::max(leftInset, rect.xMax() + 4.0f);
+          }
+        }
+      }
+      auto placement = mobileHotbarPlacement(window[0], m_fullLayoutWidth * hudScale, leftInset, rightInset);
+      scale = pixelAlignedScale(hudScale * placement.scale, baseScale);
+      if (placement.offset[1] == 0) {
+        // Re-centre for the aligned width, staying clear of both insets.
+        float width = m_fullLayoutWidth * scale;
+        float left = (window[0] - width) / 2.0f;
+        float shift = 0.0f;
+        if (left < leftInset)
+          shift = leftInset - left;
+        else if (left + width > window[0] - rightInset)
+          shift = (window[0] - rightInset) - (left + width);
+        m_anchorOffset = Vec2I((int)std::ceil(shift / scale), 0);
+      } else {
+        m_anchorOffset = Vec2I::round(Vec2F(placement.offset) / scale);
+      }
+    }
+    setRenderScale(scale);
   }
-  // Keep the enlarged bundled HUD below the corner widgets on narrow screens.
-  // Other mods and bottom-bar layouts retain their original anchoring.
-  if (m_config.getBool("osbmResponsive", false) && anchor() == PaneAnchor::CenterTop)
-    m_anchorOffset = mobileHotbarOffset(context()->windowInterfaceSize()[0], m_fullLayoutWidth);
   auto inventory = m_player->inventory();
   auto abl = inventory->selectedActionBarLocation();
   if (abl.is<CustomBarIndex>()) {

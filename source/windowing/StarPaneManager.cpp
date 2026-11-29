@@ -118,13 +118,44 @@ void PaneManager::bringPaneAdjacent(PanePtr const& anchor, PanePtr const& adjace
   bringToTop(adjacent);
 }
 
+function<void()> PaneManager::applyPaneScale(PanePtr const& pane) const {
+  float scale = pane->renderScale();
+  if (scale == 1.0f)
+    return {};
+  m_context->setInterfaceScaleOverride(m_context->interfaceScale() * scale);
+  return [context = m_context]() { context->setInterfaceScaleOverride({}); };
+}
+
+InputEvent PaneManager::paneEvent(PanePtr const& pane, InputEvent const& event) const {
+  float scale = pane->renderScale();
+  if (scale == 1.0f)
+    return event;
+  InputEvent scaled = event;
+  if (auto e = scaled.ptr<MouseMoveEvent>())
+    e->mousePosition /= scale;
+  else if (auto e = scaled.ptr<MouseButtonDownEvent>())
+    e->mousePosition /= scale;
+  else if (auto e = scaled.ptr<MouseButtonUpEvent>())
+    e->mousePosition /= scale;
+  else if (auto e = scaled.ptr<MouseWheelEvent>())
+    e->mousePosition /= scale;
+  return scaled;
+}
+
+Vec2I PaneManager::panePosition(PanePtr const& pane, Vec2I const& position) const {
+  float scale = pane->renderScale();
+  if (scale == 1.0f)
+    return position;
+  return Vec2I::floor(Vec2F(position) / scale);
+}
+
 PanePtr PaneManager::getPaneAt(Set<PaneLayer> const& paneLayers, Vec2I const& position) const {
   for (auto const& layerPair : m_displayedPanes) {
     if (!paneLayers.contains(layerPair.first))
       continue;
 
     for (auto const& panePair : layerPair.second) {
-      if (panePair.first->inWindow(position) && panePair.first->active())
+      if (panePair.first->inWindow(panePosition(panePair.first, position)) && panePair.first->active())
         return panePair.first;
     }
   }
@@ -136,7 +167,7 @@ PanePtr PaneManager::getPaneAt(Vec2I const& position) const {
   for (auto const& layerPair : m_displayedPanes) {
     for (auto const& panePair : layerPair.second) {
       if (panePair.first != m_activeTooltip
-        && panePair.first->inWindow(position)
+        && panePair.first->inWindow(panePosition(panePair.first, position))
         && panePair.first->active())
         return panePair.first;
     }
@@ -278,7 +309,11 @@ bool PaneManager::sendInputEvent(InputEvent const& event) {
   bool foundModal = false;
   for (auto& layerPair : m_displayedPanes) {
     for (auto const& panePair : copy(layerPair.second)) {
-      if (panePair.first->sendEvent(event)) {
+      // Render-scaled panes see mouse coordinates in their own space. The
+      // context scale is left alone, so anything they open (dialogs, menus)
+      // is placed at the normal interface scale.
+      bool consumed = panePair.first->sendEvent(paneEvent(panePair.first, event));
+      if (consumed) {
         if (event.is<MouseButtonDownEvent>())
           layerPair.second.toFront(panePair.first);
         return true;
@@ -371,9 +406,15 @@ void PaneManager::render() {
             m_paneRenderCache[m_activeTooltip.get()] = PaneRenderRecording{renderer->endPrimitiveRecording(), m_paneRenderFrame};
           continue;
         }
-        if (m_prevInterfaceScale != m_context->interfaceScale())
+        float baseInterfaceScale = m_context->interfaceScale();
+        auto restorePaneScale = applyPaneScale(panePair.first);
+        auto restoreGuard = finally([&] {
+          if (restorePaneScale)
+            restorePaneScale();
+        });
+        if (m_prevInterfaceScale != baseInterfaceScale)
           panePair.first->setPosition(
-              calculateNewInterfacePosition(panePair.first, (float)m_context->interfaceScale() / m_prevInterfaceScale));
+              calculateNewInterfacePosition(panePair.first, baseInterfaceScale / m_prevInterfaceScale));
 
         panePair.first->setDrawingOffset(calculatePaneOffset(panePair.first));
         bool replayed = false;
@@ -430,7 +471,7 @@ void PaneManager::update(float dt) {
   bool updateTooltip = m_tooltipShowTimer.tick(dt) || (m_activeTooltip && (
     vmag(m_tooltipInitialPosition - m_tooltipLastMousePos) > m_tooltipMouseoverRadius
     || m_tooltipParentPane != newTooltipParentPane
-    || !m_tooltipParentPane->inWindow(m_tooltipLastMousePos))); 
+    || !m_tooltipParentPane->inWindow(panePosition(m_tooltipParentPane, m_tooltipLastMousePos))));
 
   if (updateTooltip) {
     if (m_activeTooltip) {
@@ -441,7 +482,7 @@ void PaneManager::update(float dt) {
 
     m_tooltipShowTimer.reset();
     if (newTooltipParentPane) {
-      if (auto tooltip = newTooltipParentPane->createTooltip(m_tooltipLastMousePos)) {
+      if (auto tooltip = newTooltipParentPane->createTooltip(panePosition(newTooltipParentPane, m_tooltipLastMousePos))) {
         m_activeTooltip = std::move(tooltip);
         m_tooltipParentPane = std::move(newTooltipParentPane);
         m_tooltipInitialPosition = m_tooltipLastMousePos;
@@ -522,7 +563,7 @@ bool PaneManager::handleUiNavigation(UiNavigationDirection direction) {
       if (panePair.first == m_activeTooltip || !panePair.first->active())
         continue;
 
-      collectUiNavigationCandidates(panePair.first.get(), candidates, false);
+      collectUiNavigationCandidates(panePair.first.get(), candidates, false, {}, panePair.first->renderScale());
 
       if (layerPair.first == PaneLayer::ModalWindow) {
         foundModal = true;
@@ -549,7 +590,7 @@ bool PaneManager::handleUiNavigation(UiNavigationDirection direction) {
   return true;
 }
 
-void PaneManager::collectUiNavigationCandidates(Widget* widget, List<UiNavigationCandidate>& candidates, bool includeSelf, Maybe<RectI> selectableAncestorRect) const {
+void PaneManager::collectUiNavigationCandidates(Widget* widget, List<UiNavigationCandidate>& candidates, bool includeSelf, Maybe<RectI> selectableAncestorRect, float scale) const {
   if (!widget || !widget->active())
     return;
 
@@ -557,6 +598,10 @@ void PaneManager::collectUiNavigationCandidates(Widget* widget, List<UiNavigatio
 
   if (selectableSelf) {
     RectI rect = widget->screenBoundRect();
+    // Render-scaled panes lay out in their own units; selection works in
+    // plain interface units.
+    if (scale != 1.0f)
+      rect = RectI::integral(RectF(rect).scaled(scale));
     if (!rect.isEmpty() && rect.size()[0] >= 3 && rect.size()[1] >= 3) {
       RectI visibleRect = rect.limited(RectI::withSize(Vec2I(), windowSize()));
       if (!visibleRect.isEmpty()) {
@@ -567,7 +612,7 @@ void PaneManager::collectUiNavigationCandidates(Widget* widget, List<UiNavigatio
   }
 
   for (size_t i = 0; i < widget->numChildren(); ++i)
-    collectUiNavigationCandidates(widget->getChildNum(i).get(), candidates, true, selectableAncestorRect);
+    collectUiNavigationCandidates(widget->getChildNum(i).get(), candidates, true, selectableAncestorRect, scale);
 }
 
 bool PaneManager::uiNavigationCandidateWidget(Widget* widget) const {
@@ -676,7 +721,7 @@ void PaneManager::clearInvalidUiSelection() {
       if (panePair.first == m_activeTooltip || panePair.first->isDismissed() || !panePair.first->active())
         continue;
 
-      collectUiNavigationCandidates(panePair.first.get(), candidates, false);
+      collectUiNavigationCandidates(panePair.first.get(), candidates, false, {}, panePair.first->renderScale());
 
       if (layerPair.first == PaneLayer::ModalWindow) {
         foundModal = true;
