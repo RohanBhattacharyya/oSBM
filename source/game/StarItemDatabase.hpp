@@ -182,6 +182,12 @@ private:
 
   mutable RecursiveMutex m_luaMutex;
   LuaRootPtr m_luaRoot;
+  // One context per item builder script, reused for every item it builds
+  // (guarded by m_luaMutex; declared after m_luaRoot so it is destroyed
+  // first). Creating a context per item rebuilt the root/sb callback tables
+  // and re-ran the script's top level each time: with builder-heavy mods
+  // that dominated startup, which creates every recipe output item.
+  mutable StringMap<shared_ptr<LuaContext>> m_builderContexts;
   RebuilderPtr m_rebuilder;
 
   typedef tuple<ItemDescriptor, Maybe<float>, Maybe<uint64_t>> ItemCacheEntry;

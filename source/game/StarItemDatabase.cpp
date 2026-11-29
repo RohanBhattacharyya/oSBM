@@ -221,11 +221,21 @@ ItemDatabase::ItemConfig ItemDatabase::itemConfig(String const& itemName, Json p
 
   if (auto builder = itemConfig.config.optString("builder")) {
     RecursiveMutexLocker locker(m_luaMutex);
-    auto context = m_luaRoot->createContext(*builder);
-    context.setCallbacks("root", LuaBindings::makeRootCallbacks());
-    context.setCallbacks("sb", LuaBindings::makeUtilityCallbacks());
-    luaTie(itemConfig.config, itemConfig.parameters) = context.invokePath<LuaTupleReturn<Json, Json>>(
-        "build", itemConfig.directory, itemConfig.config, itemConfig.parameters, level, seed);
+    auto& context = m_builderContexts[*builder];
+    if (!context) {
+      context = make_shared<LuaContext>(m_luaRoot->createContext(*builder));
+      context->setCallbacks("root", LuaBindings::makeRootCallbacks());
+      context->setCallbacks("sb", LuaBindings::makeUtilityCallbacks());
+    }
+    try {
+      luaTie(itemConfig.config, itemConfig.parameters) = context->invokePath<LuaTupleReturn<Json, Json>>(
+          "build", itemConfig.directory, itemConfig.config, itemConfig.parameters, level, seed);
+    } catch (...) {
+      // A build that failed part-way may have left the script's globals in
+      // an unexpected state; give the next build a fresh context.
+      m_builderContexts.remove(*builder);
+      throw;
+    }
   }
 
   return itemConfig;

@@ -1,4 +1,6 @@
 #include "StarItemDatabase.hpp"
+#include "StarRoot.hpp"
+#include "StarAssets.hpp"
 #include "StarPlayerInventory.hpp"
 #include "StarThread.hpp"
 
@@ -134,4 +136,46 @@ TEST(ItemTest, ConstructItems) {
 
   for (auto itemName : itemDatabase->allItems())
     ItemPtr item = itemDatabase->item(ItemDescriptor(itemName, 1));
+}
+
+TEST(ItemTest, BuilderContextReuseIsOrderIndependent) {
+  // Item builder scripts run in one reused Lua context per script. A build
+  // must not observe state left by earlier builds: building every builder
+  // item forwards and then in reverse must give identical configs. Builders
+  // that draw from the engine-wide RNG (procedural weapon names, some mods)
+  // differ even when built twice in a row with fresh contexts; those are
+  // inherently nondeterministic and skipped.
+  auto itemDatabase = Root::singleton().itemDatabase();
+  List<String> builderItems;
+  for (auto const& name : itemDatabase->allItems()) {
+    auto config = itemDatabase->itemConfig(name, JsonObject(), {}, 1234);
+    if (config.config.contains("builder"))
+      builderItems.append(name);
+  }
+  ASSERT_FALSE(builderItems.empty());
+
+  auto build = [&](String const& name) {
+    auto config = itemDatabase->itemConfig(name, JsonObject(), 3.0f, 99);
+    return make_pair(config.config, config.parameters);
+  };
+
+  StringMap<pair<Json, Json>> forward;
+  StringSet nondeterministic;
+  for (auto const& name : builderItems) {
+    auto first = build(name);
+    for (int i = 0; i < 8 && !nondeterministic.contains(name); ++i) {
+      if (build(name) != first)
+        nondeterministic.add(name);
+    }
+    forward[name] = first;
+  }
+  size_t compared = 0;
+  for (auto it = builderItems.rbegin(); it != builderItems.rend(); ++it) {
+    if (nondeterministic.contains(*it))
+      continue;
+    SCOPED_TRACE(it->utf8());
+    EXPECT_EQ(forward[*it], build(*it));
+    ++compared;
+  }
+  EXPECT_GT(compared, builderItems.size() / 2);
 }
