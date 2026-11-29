@@ -12,6 +12,11 @@
 #include "StarKeyBindings.hpp"
 #include "StarMainApplication.hpp"
 
+// The overlapped sim/paint pipeline started on Switch, where it was needed to
+// reach the frame budget. It is platform-neutral (the world render snapshot
+// is self-contained everywhere), so every client build compiles it.
+#define STAR_OVERLAPPED_SIM 1
+
 namespace Star {
 
 STAR_CLASS(Input);
@@ -128,10 +133,12 @@ private:
   WorldRenderData m_renderData;
   MainInterfacePtr m_mainInterface;
 
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
   // Overlapped sim pipeline (see updateRunning/render): the deferred
   // universeClient tick runs on this persistent worker thread concurrently
-  // with the GL-only world painting phase.
+  // with the GL-only world painting phase. Always on for Switch; elsewhere
+  // controlled by the "overlappedSimulation" configuration key.
+  bool m_overlappedSim = true;
   void startSimTick();
   void joinSimTick();
   void stopSimThread();

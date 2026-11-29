@@ -238,7 +238,7 @@ void ClientApplication::startup(StringList const& cmdLineArgs) {
 #endif
 }
 
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
 void ClientApplication::startSimTick() {
   if (!m_simTickPending)
     return;
@@ -314,7 +314,7 @@ void ClientApplication::shutdown() {
   // Clear HTTP trust request callback
   LuaBindings::clearHttpTrustRequestCallback();
 
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
   stopSimThread();
 #endif
 
@@ -404,6 +404,11 @@ void ClientApplication::applicationInit(ApplicationControllerPtr appController) 
   // Sub-tick render interpolation keeps motion crisp when rendering faster
   // than the sim rate (costs one sim tick of render latency).
   m_renderInterpolation = configuration->get("renderInterpolation").optBool().value(true);
+#if defined(STAR_OVERLAPPED_SIM) && !defined(STAR_SYSTEM_SWITCH)
+  // Run the client sim tick on a worker while the world paints (see
+  // render()). Switch always does; elsewhere it can be turned off here.
+  m_overlappedSim = configuration->get("overlappedSimulation").optBool().value(true);
+#endif
   Logger::info("Client build compiled {} {}", __DATE__, __TIME__);
   appController->setVSyncEnabled(vsync);
   appController->setCursorHardware(configuration->get("hardwareCursor").optBool().value(true));
@@ -753,7 +758,7 @@ void ClientApplication::render() {
       // frames (double-image ghosting on moving content).
       float renderAlpha = m_renderInterpolation ? appController()->updateTickFraction() : 1.0f;
       float worldAlpha = renderAlpha;
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
       // Deferred-pipeline phase correction: on frames that scheduled a sim
       // tick, the snapshot below is taken BEFORE that tick runs (it executes
       // on the worker during paint), so the snapshot lags the loop's alpha
@@ -774,7 +779,7 @@ void ClientApplication::render() {
       // zero-update frames exactly when the entity pair advances -- the two
       // opposite one-tick offsets cancel, and both timelines land on
       // (scheduledTicks - 2 + alpha) with their respective alphas.
-      if (m_renderInterpolation && !m_simTickPending)
+      if (m_overlappedSim && m_renderInterpolation && !m_simTickPending)
         worldAlpha -= 1.0f;
 #endif
       worldClient->setRenderInterpolationAlpha(worldAlpha);
@@ -793,7 +798,7 @@ void ClientApplication::render() {
 #ifdef STAR_SYSTEM_SWITCH
       lap(s_snapUs);
 #endif
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
       // renderData is now a self-contained snapshot (copied tiles/sky/
       // particles, shared-immutable entity drawables), so the deferred sim
       // tick can run on the worker while the GL-only paint below proceeds.
@@ -868,6 +873,10 @@ void ClientApplication::render() {
     lap(s_joinUs);
     if (m_mainInterface)
       m_mainInterface->setHudForceReplay(hudReplay);
+#elif defined(STAR_OVERLAPPED_SIM)
+    // Interface and in-world elements read live game state: the overlapped
+    // tick must be complete before they render.
+    joinSimTick();
 #endif
     renderer->switchEffectConfig("interface");
 #if !STAR_SYSTEM_ANDROID && !STAR_SYSTEM_IOS
@@ -957,6 +966,15 @@ void ClientApplication::render() {
       Logger::info("[perf-allocprof]{}", (char const*)apBuf);
 #endif
     }
+#elif defined(STAR_OVERLAPPED_SIM)
+    // World lifecycle packets the worker deferred are applied here, on the
+    // main thread with no frame in flight.
+    joinSimTick();
+    m_universeClient->flushDeferredWorldPackets();
+#if defined(STAR_PLATFORM_MOBILE)
+    s_phaseUniverseUs += m_simLastTickUs;
+#endif
+    m_simLastTickUs = 0;
 #endif
 #if !STAR_SYSTEM_ANDROID && !STAR_SYSTEM_IOS
     LogMap::set("client_render_interface", strf(u8"{:05d}\u00b5s", Time::monotonicMicroseconds() - start));
@@ -1133,6 +1151,12 @@ void ClientApplication::changeState(MainAppState newState) {
   }
 
   if (oldState > MainAppState::Title && m_state <= MainAppState::Title) {
+#ifdef STAR_OVERLAPPED_SIM
+    // Ticks only run inside render(), so none is in flight here; a tick that
+    // was deferred for the frame that never rendered belongs to the world
+    // being left and must not run against the next one.
+    m_simTickPending = false;
+#endif
     if (m_universeClient)
       m_universeClient->disconnect();
 
@@ -1668,7 +1692,7 @@ void ClientApplication::updateRunning(float dt) {
     auto& app = appController();
     auto worldClient = m_universeClient->worldClient();
 
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
     // Catch-up frames call update() more than once before the next render():
     // a sim tick deferred by the previous update must run NOW, before this
     // tick's input handling below applies fresh player controls -- running it
@@ -2073,7 +2097,7 @@ void ClientApplication::updateRunning(float dt) {
       return;
 
     m_mainInterface->preUpdate(dt);
-#ifdef STAR_SYSTEM_SWITCH
+#ifdef STAR_OVERLAPPED_SIM
     // Safety net for frames that never reach the world render path (state
     // changes, menus): worker-deferred world lifecycle packets must still be
     // applied promptly, and this is a safe main-thread point (no frame in
@@ -2088,7 +2112,7 @@ void ClientApplication::updateRunning(float dt) {
     // data, in exchange for the sim tick disappearing from the critical
     // path. Deferral only happens when the world render path is guaranteed
     // to run (in-world); otherwise the tick runs synchronously as before.
-    if (worldClient && m_state > MainAppState::Title) {
+    if (m_overlappedSim && worldClient && m_state > MainAppState::Title) {
       // The pending slot is guaranteed free here: any previously deferred
       // tick was flushed at the top of this function, before input handling.
       m_simTickDt = dt;

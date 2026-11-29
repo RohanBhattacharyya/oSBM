@@ -233,7 +233,6 @@ SystemWorldClientPtr UniverseClient::systemWorldClient() const {
   return m_systemWorldClient;
 }
 
-#ifdef STAR_SYSTEM_SWITCH
 void UniverseClient::setProcessingOnSimWorker(bool onWorker) {
   m_onSimWorker = onWorker;
 }
@@ -255,7 +254,6 @@ void UniverseClient::flushDeferredWorldPackets() {
       m_disconnectReason = String("Exception caught handling deferred world packets, check log");
   }
 }
-#endif
 
 void UniverseClient::update(float dt) {
   auto assets = Root::singleton().assets();
@@ -952,7 +950,6 @@ void UniverseClient::setPause(bool pause) {
 void UniverseClient::handlePackets(List<PacketPtr> const& packets) {
   for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
     auto const& packet = packets[packetIndex];
-#ifdef STAR_SYSTEM_SWITCH
     // World lifecycle packets tear down / rebuild the world client's state.
     // When this tick is running on the sim worker thread, the main thread is
     // concurrently painting from that state (the overlapped pipeline), so a
@@ -964,7 +961,6 @@ void UniverseClient::handlePackets(List<PacketPtr> const& packets) {
         m_deferredWorldPackets.append(packets[j]);
       return;
     }
-#endif
     try {
       bool skip = false;
       Maybe<Json> packetJson;
