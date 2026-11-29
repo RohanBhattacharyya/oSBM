@@ -1021,15 +1021,32 @@ void OpenGlRenderer::switchToDefaultFrameBuffer() {
 }
 
 void OpenGlRenderer::setScissorRect(Maybe<RectI> const& scissorRect) {
+  if (m_recording) {
+    // Recording keeps exact per-scissor segments (Switch HUD replay).
+    if (scissorRect == m_logicalScissorRect && scissorRect == m_scissorRect)
+      return;
+    flushImmediatePrimitives();
+    m_recordingSegments.append(RecordedSegment{scissorRect, {}});
+    m_logicalScissorRect = scissorRect;
+    m_scissorGroups.clear();
+    applyGlScissor(scissorRect);
+    return;
+  }
+
+  if (scissorRect == m_logicalScissorRect)
+    return;
+  m_logicalScissorRect = scissorRect;
+  // Start a new group for primitives submitted from here on; an empty
+  // trailing group just takes the new scissor.
+  if (!m_scissorGroups.empty() && m_scissorGroups.last().start == m_immediatePrimitives.size())
+    m_scissorGroups.last().scissor = scissorRect;
+  else
+    m_scissorGroups.append(ScissorGroup{m_immediatePrimitives.size(), scissorRect});
+}
+
+void OpenGlRenderer::applyGlScissor(Maybe<RectI> const& scissorRect) {
   if (scissorRect == m_scissorRect)
     return;
-
-  flushImmediatePrimitives();
-
-  // Scissor state changed mid-recording: primitives submitted from here on
-  // belong to a new segment carrying the new scissor state.
-  if (m_recording)
-    m_recordingSegments.append(RecordedSegment{scissorRect, {}});
 
   m_scissorRect = scissorRect;
   if (m_scissorRect) {
@@ -1045,6 +1062,33 @@ void OpenGlRenderer::setScissorRect(Maybe<RectI> const& scissorRect) {
   } else {
     glDisable(GL_SCISSOR_TEST);
   }
+}
+
+bool OpenGlRenderer::primitivesWithin(size_t begin, size_t end, RectI const& rect) const {
+  float xMin = rect.xMin(), yMin = rect.yMin(), xMax = rect.xMax(), yMax = rect.yMax();
+  auto inside = [&](RenderVertex const& v) {
+    return v.screenCoordinate[0] >= xMin && v.screenCoordinate[0] <= xMax
+        && v.screenCoordinate[1] >= yMin && v.screenCoordinate[1] <= yMax;
+  };
+  for (size_t i = begin; i < end; ++i) {
+    bool ok = m_immediatePrimitives[i].call([&](auto const& primitive) {
+      using T = std::decay_t<decltype(primitive)>;
+      if constexpr (std::is_same<T, RenderTriangle>::value)
+        return inside(primitive.a) && inside(primitive.b) && inside(primitive.c);
+      else if constexpr (std::is_same<T, RenderQuad>::value)
+        return inside(primitive.a) && inside(primitive.b) && inside(primitive.c) && inside(primitive.d);
+      else {
+        for (auto const& v : primitive.vertexes) {
+          if (!inside(v))
+            return false;
+        }
+        return true;
+      }
+    });
+    if (!ok)
+      return false;
+  }
+  return true;
 }
 
 TexturePtr OpenGlRenderer::createTexture(Image const& texture, TextureAddressing addressing, TextureFiltering filtering) {
@@ -1967,17 +2011,86 @@ void OpenGlRenderer::uploadTextureImage(PixelFormat pixelFormat, Vec2U size, uin
 }
 
 void OpenGlRenderer::flushImmediatePrimitives(Mat3F const& transformation) {
-  if (m_immediatePrimitives.empty())
+  if (m_immediatePrimitives.empty()) {
+    m_scissorGroups.clear();
+    // Callers flush before drawing directly (buffers, blits, clears); leave
+    // GL clipping as requested for them.
+    applyGlScissor(m_logicalScissorRect);
     return;
+  }
 
   // Recording pass copies everything into the current segment while STILL
   // drawing normally below -- the recorded frame renders identically.
   if (m_recording && !m_recordingSegments.empty())
     m_recordingSegments.last().primitives.appendAll(m_immediatePrimitives);
 
-  m_immediateRenderBuffer->set(m_immediatePrimitives);
-  m_immediatePrimitives.resize(0);
-  renderGlBuffer(*m_immediateRenderBuffer, transformation);
+  size_t total = m_immediatePrimitives.size();
+  bool grouped = !m_recording && !m_scissorGroups.empty()
+      && (m_scissorGroups.size() > 1 || m_scissorGroups[0].start > 0);
+  if (!grouped) {
+    // Everything pending was submitted under the current scissor.
+    applyGlScissor(m_logicalScissorRect);
+    m_immediateRenderBuffer->set(m_immediatePrimitives);
+    m_immediatePrimitives.resize(0);
+    renderGlBuffer(*m_immediateRenderBuffer, transformation);
+    m_scissorGroups.clear();
+    return;
+  }
+
+  // Groups: [0, first.start) used the scissor that was applied before the
+  // first group began, then each group runs to the next one's start.
+  List<ScissorGroup> groups;
+  if (m_scissorGroups[0].start > 0)
+    groups.append(ScissorGroup{0, m_scissorRect});
+  groups.appendAll(take(m_scissorGroups));
+
+  // A group whose primitives all lie inside its scissor renders identically
+  // unclipped, so consecutive such groups share one unclipped draw. That
+  // test is in untransformed screen space, so only merge for identity draws
+  // (GUI); otherwise each group keeps its own scissor, as before.
+  bool canMerge = transformation == Mat3F::identity();
+  List<RenderPrimitive> pending = take(m_immediatePrimitives);
+  auto drawRun = [&](size_t begin, size_t end, Maybe<RectI> const& scissor) {
+    if (begin >= end)
+      return;
+    if (begin == 0 && end == total) {
+      m_immediatePrimitives = std::move(pending);
+    } else {
+      m_immediatePrimitives.clear();
+      m_immediatePrimitives.reserve(end - begin);
+      for (size_t i = begin; i < end; ++i)
+        m_immediatePrimitives.append(std::move(pending[i]));
+    }
+    applyGlScissor(scissor);
+    m_immediateRenderBuffer->set(m_immediatePrimitives);
+    m_immediatePrimitives.resize(0);
+    renderGlBuffer(*m_immediateRenderBuffer, transformation);
+  };
+
+  // Swap primitives back temporarily so primitivesWithin can inspect them.
+  m_immediatePrimitives = std::move(pending);
+  struct Run { size_t begin; size_t end; Maybe<RectI> scissor; };
+  List<Run> runs;
+  for (size_t g = 0; g < groups.size(); ++g) {
+    size_t begin = groups[g].start;
+    size_t end = g + 1 < groups.size() ? groups[g + 1].start : total;
+    if (begin >= end)
+      continue;
+    Maybe<RectI> scissor = groups[g].scissor;
+    if (canMerge && (!scissor || primitivesWithin(begin, end, *scissor)))
+      scissor = {};
+    if (!runs.empty() && runs.last().end == begin && runs.last().scissor == scissor)
+      runs.last().end = end;
+    else
+      runs.append(Run{begin, end, scissor});
+  }
+  pending = take(m_immediatePrimitives);
+
+  for (auto const& run : runs)
+    drawRun(run.begin, run.end, run.scissor);
+
+  m_immediatePrimitives.clear();
+  applyGlScissor(m_logicalScissorRect);
 }
 
 bool OpenGlRenderer::beginPrimitiveRecording() {

@@ -429,7 +429,21 @@ private:
 
   RefPtr<GlTexture> m_whiteTexture;
 
+  // Scissor state actually applied to GL. The scissor callers request is
+  // tracked separately: GUI code changes the scissor for every widget, and
+  // flushing the batch at each change cost one draw call per widget. Pending
+  // primitives are grouped by requested scissor and only drawn with GL
+  // clipping when a group actually extends outside its scissor (see
+  // flushImmediatePrimitives).
   Maybe<RectI> m_scissorRect;
+  Maybe<RectI> m_logicalScissorRect;
+  struct ScissorGroup {
+    size_t start;
+    Maybe<RectI> scissor;
+  };
+  List<ScissorGroup> m_scissorGroups;
+  void applyGlScissor(Maybe<RectI> const& scissorRect);
+  bool primitivesWithin(size_t begin, size_t end, RectI const& rect) const;
 
   bool m_limitTextureGroupSize;
   bool m_useMultiTexturing;
