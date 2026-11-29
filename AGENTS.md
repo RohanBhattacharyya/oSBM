@@ -56,7 +56,7 @@ Details and a task-to-directory lookup: [docs/agents/repository-map.md](docs/age
 ## Platform flags are not interchangeable
 
 - `STAR_SYSTEM_<OS>` (`_ANDROID`, `_IOS`, `_SWITCH`, `_LINUX`, `_WINDOWS`, `_MACOS`) — the actual operating system.
-- `STAR_SYSTEM_FAMILY_MOBILE` — a real mobile device (android | ios | switch): GLES renderer branches, rpmalloc default (deliberately **not** on iOS), no dedicated server, no precompiled headers.
+- `STAR_SYSTEM_FAMILY_MOBILE` — a real mobile device (android | ios | switch): GLES renderer branches, rpmalloc default on Switch only (Android/iOS use system allocators), no dedicated server, no precompiled headers.
 - `STAR_PLATFORM_MOBILE` — the oSBM *app path* (launcher + touch controls + mobile platform services). On for the mobile family **and** for desktop `*-launcher-release` presets via the `STAR_PC_MOBILE_LAUNCHER` option.
 - `STAR_PLATFORM_PC` — set whenever the family is not mobile, so desktop launcher builds have **both** `STAR_PLATFORM_MOBILE` and `STAR_PLATFORM_PC` defined.
 

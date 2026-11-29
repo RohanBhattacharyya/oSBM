@@ -21,11 +21,10 @@ Consequences that key off the **family** (not the app path):
   mesa/nouveau static libs on Switch; GLEW + full GL on desktop (GL must stay
   *after* static GLEW on the link line — see the comment in
   `source/CMakeLists.txt`).
-- Allocator: family-mobile defaults `STAR_USE_RPMALLOC=ON` **except iOS**,
-  which deliberately stays on the system allocator (rpmalloc's process-wide
-  `operator new` replacement dies under LiveContainer — comment in
-  `source/CMakeLists.txt`). Desktop presets choose per-OS (jemalloc on Linux,
-  rpmalloc on Windows).
+- Allocator: Switch defaults to rpmalloc. Android defaults to bionic on all
+  ABIs following native gameplay crashes (#67, #72); rpmalloc remains opt-in
+  for testing. iOS stays on the system allocator for LiveContainer compatibility.
+  Desktop presets choose per-OS (jemalloc on Linux, rpmalloc on Windows).
 - `source/server/` is not built on the mobile family.
 - Precompiled headers are disabled on the app path (mobile family or PC
   launcher) and whenever ccache is active — so never rely on the PCH to

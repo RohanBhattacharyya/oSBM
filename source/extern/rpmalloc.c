@@ -3504,9 +3504,14 @@ rpmalloc_occupancy_report(char* buffer, size_t buffer_size) {
 	struct { size_t live, spans, block; } cls[SIZE_CLASS_COUNT];
 	memset(cls, 0, sizeof(cls));
 
+	// Heap registration is protected by the global lock. Only read atomic
+	// per-heap counters here: the owning thread mutates its span cache,
+	// full-span and reserve counts without taking this lock.
+	size_t large_span_bytes = 0;
+	while (!atomic_cas32_acquire(&_memory_global_lock, 1, 0))
+		_rpmalloc_spin();
 	for (size_t list_idx = 0; list_idx < HEAP_ARRAY_SIZE; ++list_idx) {
-		heap_t* heap = _memory_heaps[list_idx];
-		while (heap) {
+		for (heap_t* heap = _memory_heaps[list_idx]; heap; heap = heap->next_heap) {
 			for (size_t iclass = 0; iclass < SIZE_CLASS_COUNT; ++iclass) {
 				size_t live = (size_t)atomic_load32(&heap->size_class_use[iclass].alloc_current);
 				size_t spans = (size_t)atomic_load32(&heap->size_class_use[iclass].spans_current);
@@ -3514,67 +3519,34 @@ rpmalloc_occupancy_report(char* buffer, size_t buffer_size) {
 				cls[iclass].spans += spans * _memory_span_size;
 				cls[iclass].block = _memory_size_class[iclass].block_size;
 			}
-			heap = heap->next_heap;
-		}
-	}
-	for (size_t iclass = 0; iclass < SIZE_CLASS_COUNT; ++iclass) {
-		live_total += cls[iclass].live;
-		span_total += cls[iclass].spans;
-	}
-	// Large spans (span_count > 1) carry allocations above the medium limit and
-	// are NOT part of size_class_use, so without them the accounting misses
-	// exactly the biggest allocations -- images, tile sectors, big hash tables.
-	size_t large_span_bytes = 0, huge_bytes = 0;
-	for (size_t list_idx = 0; list_idx < HEAP_ARRAY_SIZE; ++list_idx) {
-		heap_t* heap = _memory_heaps[list_idx];
-		while (heap) {
 			for (size_t iclass = 1; iclass < LARGE_CLASS_COUNT; ++iclass) {
 				size_t spans = (size_t)atomic_load32(&heap->span_use[iclass].current);
 				large_span_bytes += spans * (iclass + 1) * _memory_span_size;
 			}
-			huge_bytes += (size_t)heap->full_span_count * _memory_span_size;
-			heap = heap->next_heap;
 		}
 	}
-
-	// Bytes parked in the per-thread span caches. Large spans freed by the
-	// engine land here rather than being unmapped, and the stock limit is by
-	// span COUNT, so a class holding 64-span blocks can park 32MB in one class
-	// of one thread. This is the number that says whether the large-span
-	// footprint is live data or cache.
-	size_t cache_bytes = 0;
-	for (size_t list_idx = 0; list_idx < HEAP_ARRAY_SIZE; ++list_idx) {
-		heap_t* heap = _memory_heaps[list_idx];
-		while (heap) {
-			for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
-				span_cache_t* sc = iclass ? (span_cache_t*)(heap->span_large_cache + (iclass - 1)) : &heap->span_cache;
-				cache_bytes += (size_t)sc->count * (iclass + 1) * _memory_span_size;
-			}
-			heap = heap->next_heap;
-		}
+	size_t reserved_bytes = (size_t)_memory_global_reserve_count * _memory_span_size;
+	atomic_store32_release(&_memory_global_lock, 0);
+	for (size_t iclass = 0; iclass < SIZE_CLASS_COUNT; ++iclass) {
+		live_total += cls[iclass].live;
+		span_total += cls[iclass].spans;
 	}
 
-	// The GLOBAL span cache and the reserve are mapped memory owned by no heap,
-	// so the per-heap walk above cannot see them. On hardware they were the bulk
-	// of a 551MB gap between rpmapped and everything this report could account
-	// for.
+	// Global cache entries can be removed, reused or unmapped by another
+	// thread. Hold the same cache lock as insert/extract/release while walking
+	// the overflow list, and never retain a span pointer after unlocking.
 	size_t global_cache_bytes = 0;
 #if ENABLE_GLOBAL_CACHE
 	for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
 		global_cache_t* gc = &_memory_span_cache[iclass];
+		while (!atomic_cas32_acquire(&gc->lock, 1, 0))
+			_rpmalloc_spin();
 		global_cache_bytes += (size_t)gc->count * (iclass + 1) * _memory_span_size;
 		for (span_t* sp = gc->overflow; sp; sp = sp->next)
 			global_cache_bytes += (size_t)sp->span_count * _memory_span_size;
+		atomic_store32_release(&gc->lock, 0);
 	}
 #endif
-	size_t reserved_bytes = (size_t)_memory_global_reserve_count * _memory_span_size;
-	for (size_t list_idx = 0; list_idx < HEAP_ARRAY_SIZE; ++list_idx) {
-		heap_t* heap = _memory_heaps[list_idx];
-		while (heap) {
-			reserved_bytes += (size_t)heap->spans_reserved * _memory_span_size;
-			heap = heap->next_heap;
-		}
-	}
 
 	// Huge allocations (over the large limit) are mapped as raw page runs and
 	// belong to none of the size classes above, so without this the accounting
@@ -3582,11 +3554,12 @@ rpmalloc_occupancy_report(char* buffer, size_t buffer_size) {
 	size_t huge_pages = (size_t)atomic_load32(&_huge_pages_current) * _memory_page_size;
 
 	int written = snprintf(buffer, buffer_size,
-		" liveMB=%zu spanMB=%zu largeMB=%zu fullMB=%zu cacheMB=%zu hugeMB=%zu gcacheMB=%zu resvMB=%zu",
-		live_total >> 20, span_total >> 20, large_span_bytes >> 20, huge_bytes >> 20, cache_bytes >> 20,
+		" liveMB=%zu spanMB=%zu largeMB=%zu hugeMB=%zu gcacheMB=%zu globalResvMB=%zu",
+		live_total >> 20, span_total >> 20, large_span_bytes >> 20,
 		huge_pages >> 20, global_cache_bytes >> 20, reserved_bytes >> 20);
-	if (written > 0)
-		used = (size_t)written;
+	if (written < 0 || (size_t)written >= buffer_size)
+		return;
+	used = (size_t)written;
 
 	// The five classes wasting the most, i.e. largest (span - live).
 	for (int rank = 0; rank < 5; ++rank) {
