@@ -34,4 +34,12 @@ void PlayerBlueprints::markAsRead(ItemDescriptor const& itemDescriptor) {
   m_newBlueprints.remove(itemDescriptor.singular());
 }
 
+size_t PlayerBlueprints::knownCount() const {
+  return m_knownBlueprints.size();
+}
+
+size_t PlayerBlueprints::newCount() const {
+  return m_newBlueprints.size();
+}
+
 }

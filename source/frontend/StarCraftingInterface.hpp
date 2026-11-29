@@ -35,7 +35,9 @@ private:
 
   virtual void update(float dt) override;
   void updateCraftButtons();
-  void updateAvailableRecipes();
+  // force: rebuild even if nothing that determines the list has changed
+  // (filter/category/rarity callbacks and selection changes).
+  void updateAvailableRecipes(bool force = true);
   bool consumeIngredients(ItemRecipe& recipe, int count);
   void stopCrafting();
   void toggleCraft();
@@ -72,6 +74,25 @@ private:
   int m_maxSpinCount;
 
   int m_recipeAutorefreshCooldown;
+
+  // Everything the recipe list and its availability markers derive from.
+  // The periodic refresh used to re-filter, re-sort and rebuild every list
+  // widget twice a second; with large mod recipe sets that was a recurring
+  // multi-millisecond hitch while any crafting window stayed open.
+  struct RecipeListState {
+    ButtonWidget* category = nullptr;
+    ButtonWidget* rarity = nullptr;
+    String filterText;
+    bool haveMaterials = false;
+    bool admin = false;
+    size_t knownBlueprints = 0;
+    size_t newBlueprints = 0;
+    size_t scannedObjects = 0;
+    HashMap<ItemDescriptor, uint64_t> bag;
+    StringMap<uint64_t> currencies;
+    bool operator==(RecipeListState const& rhs) const;
+  };
+  Maybe<RecipeListState> m_recipeListState;
 
   HashMap<ItemDescriptor, ItemPtr> m_itemCache;
 

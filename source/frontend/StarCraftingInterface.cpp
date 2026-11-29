@@ -293,7 +293,7 @@ void CraftingPane::update(float dt) {
 
   // changed recipe or auto update time
   if (changedHighlight || (m_recipeAutorefreshCooldown <= 0)) {
-    updateAvailableRecipes();
+    updateAvailableRecipes(false);
     updateCraftButtons();
   }
 
@@ -326,28 +326,56 @@ void CraftingPane::updateCraftButtons() {
   }
 }
 
-void CraftingPane::updateAvailableRecipes() {
+bool CraftingPane::RecipeListState::operator==(RecipeListState const& rhs) const {
+  return category == rhs.category && rarity == rhs.rarity && filterText == rhs.filterText
+      && haveMaterials == rhs.haveMaterials && admin == rhs.admin
+      && knownBlueprints == rhs.knownBlueprints && newBlueprints == rhs.newBlueprints
+      && scannedObjects == rhs.scannedObjects && bag == rhs.bag && currencies == rhs.currencies;
+}
+
+void CraftingPane::updateAvailableRecipes(bool force) {
   m_recipeAutorefreshCooldown = 30;
 
-  StringSet categoryFilter;
-  if (auto categoriesGroup = fetchChild<ButtonGroupWidget>("categories")) {
-    if (auto selectedCategories = categoriesGroup->checkedButton()) {
-      for (auto group : selectedCategories->data().getArray("filter"))
-        categoryFilter.add(group.toString());
-    }
-  }
-
-  HashSet<Rarity> rarityFilter;
-  if (auto raritiesGroup = fetchChild<ButtonGroupWidget>("rarities")) {
-    if (auto selectedRarities = raritiesGroup->checkedButton()) {
-      for (auto entry : jsonToStringSet(selectedRarities->data().getArray("rarity")))
-        rarityFilter.add(RarityNames.getLeft(entry));
-    }
-  }
-
-  String filterText;
+  RecipeListState state;
+  if (auto categoriesGroup = fetchChild<ButtonGroupWidget>("categories"))
+    state.category = categoriesGroup->checkedButton();
+  if (auto raritiesGroup = fetchChild<ButtonGroupWidget>("rarities"))
+    state.rarity = raritiesGroup->checkedButton();
   if (auto filterWidget = fetchChild<TextBoxWidget>("filter"))
-    filterText = filterWidget->getText();
+    state.filterText = filterWidget->getText();
+  state.haveMaterials = m_filterHaveMaterials && m_filterHaveMaterials->isChecked();
+  state.admin = m_player->isAdmin();
+  state.knownBlueprints = m_blueprints->knownCount();
+  state.newBlueprints = m_blueprints->newCount();
+  if (m_settings.getBool("printer", false))
+    state.scannedObjects = m_player->log()->scannedObjects().size();
+  state.bag = m_player->inventory()->availableItems();
+  state.currencies = m_player->inventory()->availableCurrencies();
+
+  // Nothing the list shows can have changed: skip the re-filter, re-sort and
+  // per-widget refresh entirely.
+  if (!force && m_recipeListState && *m_recipeListState == state)
+    return;
+
+  // Only the bag/currencies changed (and they don't feed the recipe query
+  // unless "have materials" is filtering): keep the list, refresh markers.
+  bool queryChanged = force || !m_recipeListState
+      || m_recipeListState->category != state.category || m_recipeListState->rarity != state.rarity
+      || m_recipeListState->filterText != state.filterText || m_recipeListState->haveMaterials != state.haveMaterials
+      || m_recipeListState->admin != state.admin || m_recipeListState->knownBlueprints != state.knownBlueprints
+      || m_recipeListState->scannedObjects != state.scannedObjects
+      || (state.haveMaterials && (m_recipeListState->bag != state.bag || m_recipeListState->currencies != state.currencies));
+
+  auto const& normalizedBag = state.bag;
+
+  if (!queryChanged) {
+    for (auto const& recipe : m_recipes) {
+      if (auto widget = m_recipesWidgetMap.valueRight(recipe))
+        setupWidget(widget, recipe, normalizedBag);
+    }
+    m_recipeListState = std::move(state);
+    return;
+  }
 
   m_recipes = determineRecipes();
 
@@ -356,8 +384,6 @@ void CraftingPane::updateAvailableRecipes() {
   ItemRecipe selectedRecipe;
   if (m_guiList->selectedWidget())
     selectedRecipe = m_recipesWidgetMap.getLeft(m_guiList->selectedWidget());
-
-  HashMap<ItemDescriptor, uint64_t> normalizedBag = m_player->inventory()->availableItems();
 
   m_guiList->clear();
 
@@ -378,6 +404,8 @@ void CraftingPane::updateAvailableRecipes() {
 
     currentOffset++;
   }
+
+  m_recipeListState = std::move(state);
 }
 
 void CraftingPane::setupWidget(WidgetPtr const& widget, ItemRecipe const& recipe, HashMap<ItemDescriptor, uint64_t> const& normalizedBag) {
