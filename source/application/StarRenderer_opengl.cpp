@@ -1135,7 +1135,7 @@ void OpenGlRenderer::flush(Mat3F const& transformation) {
 
 void OpenGlRenderer::setScreenSize(Vec2U screenSize) {
   m_screenSize = screenSize;
-  if (m_screenViewportSize[0] == 0 || m_screenViewportSize[1] == 0)
+  if (!m_screenViewportExplicit || m_screenViewportSize[0] == 0 || m_screenViewportSize[1] == 0)
     m_screenViewportSize = screenSize;
   glViewport(m_screenOffset[0], m_screenOffset[1], m_screenViewportSize[0], m_screenViewportSize[1]);
   glUniform2f(m_screenSizeUniform, m_screenSize[0], m_screenSize[1]);
@@ -1178,6 +1178,7 @@ void OpenGlRenderer::setScreenSize(Vec2U screenSize) {
 
 void OpenGlRenderer::setScreenViewportSize(Vec2U viewportSize) {
   m_screenViewportSize = viewportSize;
+  m_screenViewportExplicit = true;
   glViewport(m_screenOffset[0], m_screenOffset[1], m_screenViewportSize[0], m_screenViewportSize[1]);
 }
 

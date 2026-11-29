@@ -385,6 +385,9 @@ private:
   Vec2U m_screenSize = {0, 0};
   Vec2U m_screenOffset = {0, 0};
   Vec2U m_screenViewportSize = {0, 0};
+  // Set once a platform supplies an explicit viewport (mobile safe area);
+  // until then the viewport tracks the window size across resizes.
+  bool m_screenViewportExplicit = false;
   Vec2U m_windowSurfaceSize = {0, 0};
   GLuint m_screenFbo = 0;
 
