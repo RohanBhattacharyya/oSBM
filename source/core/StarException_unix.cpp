@@ -22,6 +22,25 @@ static inline std::string captureBacktrace() {
   return out.str();
 }
 
+// Exceptions are also used for ordinary control flow (JSON patch "test"
+// operations, optional lookups); resolving every throw's frames through the
+// debug info made world loads with patch-heavy mods spend a third of their
+// time symbolizing traces nobody printed. Capture addresses only and resolve
+// on demand.
+typedef std::shared_ptr<cpptrace::raw_trace const> RawBacktrace;
+
+static inline RawBacktrace captureRawBacktrace() {
+  return std::make_shared<cpptrace::raw_trace const>(cpptrace::generate_raw_trace(1));
+}
+
+static inline std::string formatBacktrace(RawBacktrace const& trace) {
+  auto formatter = cpptrace::formatter{}
+    .paths(cpptrace::formatter::path_mode::basename);
+  std::ostringstream out;
+  formatter.print(out, trace->resolve());
+  return out.str();
+}
+
 #else
 
 static size_t const StackLimit = 256;
@@ -86,7 +105,7 @@ const char* StarException::what() const throw() {
 
 StarException::StarException(char const* type, std::string message, bool genStackTrace) noexcept {
 #ifdef STAR_USE_CPPTRACE
-  auto printException = [](std::ostream& os, bool fullStacktrace, char const* type, std::string message, std::string stack) {
+  auto printException = [](std::ostream& os, bool fullStacktrace, char const* type, std::string message, RawBacktrace stack) {
 #else
   auto printException = [](std::ostream& os, bool fullStacktrace, char const* type, std::string message, Maybe<StackCapture> stack) {
 #endif
@@ -95,9 +114,9 @@ StarException::StarException(char const* type, std::string message, bool genStac
       os << " " << message;
 
 #ifdef STAR_USE_CPPTRACE
-    if (fullStacktrace && !stack.empty()) {
+    if (fullStacktrace && stack) {
       os << std::endl;
-      os << stack;
+      os << formatBacktrace(stack);
     }
 #else
     if (fullStacktrace && stack) {
@@ -107,7 +126,7 @@ StarException::StarException(char const* type, std::string message, bool genStac
 #endif
   };
 #ifdef STAR_USE_CPPTRACE
-  m_printException = bind(printException, _1, _2, type, std::move(message), genStackTrace ? captureBacktrace() : std::string());
+  m_printException = bind(printException, _1, _2, type, std::move(message), genStackTrace ? captureRawBacktrace() : RawBacktrace());
 #else
   m_printException = bind(printException, _1, _2, type, std::move(message), genStackTrace ? captureStack() : Maybe<StackCapture>());
 #endif

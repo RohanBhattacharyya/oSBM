@@ -1109,11 +1109,6 @@ void Assets::workerMain() {
     if (m_stopThreads)
       break;
 
-    {
-      RecursiveMutexLocker luaLocker(m_luaMutex);
-      as<LuaEngine>(m_luaEngine.get())->collectGarbage();
-    }
-
     MutexLocker assetsLocker(m_assetsMutex);
 
     AssetId assetId;
@@ -1130,7 +1125,28 @@ void Assets::workerMain() {
     }
 
     if (queuePriority != QueuePriority::Load && queuePriority != QueuePriority::PostProcess) {
-      // Nothing in the queue that needs work
+      // Nothing in the queue that needs work. Collect patch-script garbage
+      // now, while idle: a full collection after every single asset (the
+      // old behavior) serialized loading on m_luaMutex and cost several
+      // percent of startup CPU. The engine's incremental GC still runs
+      // during bursts.
+      assetsLocker.unlock();
+      {
+        RecursiveMutexLocker luaLocker(m_luaMutex);
+        as<LuaEngine>(m_luaEngine.get())->collectGarbage();
+      }
+      assetsLocker.lock();
+      if (m_stopThreads)
+        break;
+      bool idle = true;
+      for (auto const& pair : m_queue) {
+        if (pair.second == QueuePriority::Load || pair.second == QueuePriority::PostProcess) {
+          idle = false;
+          break;
+        }
+      }
+      if (!idle)
+        continue;
       memoryReleaseThreadCaches();
       m_assetsQueued.wait(m_assetsMutex);
       continue;

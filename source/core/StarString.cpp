@@ -6,6 +6,9 @@
 #include <cctype>
 #include <re2/re2.h>
 
+#include <memory>
+#include <unordered_map>
+
 namespace Star {
 
 bool String::isSpace(Char c) {
@@ -713,12 +716,29 @@ bool String::contains(String const& s, CaseSensitivity cs) const {
 }
 
 bool String::regexMatch(String const& regex, bool full, bool caseSensitive) const {
-  re2::RE2::Options options;
-  options.set_case_sensitive(caseSensitive);
-  RE2 re(regex.utf8(), options);
-  if (!re.ok())
-    throw StringException::format("Invalid regex pattern '{}': {}", regex, re.error());
+  // Callers match many strings against the same few patterns (asset digest
+  // and directory ignore lists test every file path); compiling the RE2 per
+  // call was ~13% of startup. Keep a small per-thread cache of compiled
+  // patterns, so no locking is needed and RE2 instances are never shared.
+  thread_local std::unordered_map<std::string, std::unique_ptr<RE2>> s_cache;
+  std::string key;
+  key.reserve(regex.utf8Size() + 1);
+  key.push_back(caseSensitive ? '1' : '0');
+  key.append(regex.utf8());
 
+  auto it = s_cache.find(key);
+  if (it == s_cache.end()) {
+    re2::RE2::Options options;
+    options.set_case_sensitive(caseSensitive);
+    auto re = std::make_unique<RE2>(regex.utf8(), options);
+    if (!re->ok())
+      throw StringException::format("Invalid regex pattern '{}': {}", regex, re->error());
+    if (s_cache.size() >= 64)
+      s_cache.clear();
+    it = s_cache.emplace(std::move(key), std::move(re)).first;
+  }
+
+  RE2 const& re = *it->second;
   return full ? RE2::FullMatch(utf8(), re) : RE2::PartialMatch(utf8(), re);
 }
 int String::compare(String const& s, CaseSensitivity cs) const {
