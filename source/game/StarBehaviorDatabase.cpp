@@ -234,13 +234,10 @@ BehaviorDatabase::BehaviorDatabase() {
   Logger::info("BehaviorDatabase: Scanned {} node file(s), {} behavior file(s), {} named behavior tree(s)",
       nodeFiles.size(), behaviorFiles.size(), m_configs.size());
 
-// Gated on the real mobile-device family, not STAR_PLATFORM_MOBILE: a desktop
-// build using the oSBM launcher path keeps the desktop eager behavior-tree
-// load; only real mobile devices lazy-load to save memory/startup time.
-#if !STAR_SYSTEM_FAMILY_MOBILE
-  for (auto& pair : m_configs)
-    loadTree(pair.first);
-#endif
+  // Trees are built on first use (behaviorTree() below) on every platform.
+  // Building all of them eagerly cost 1.5-2s of startup CPU on a phone-class
+  // core for trees most sessions never instantiate; a single tree builds in
+  // well under a millisecond when its first NPC/monster spawns.
 }
 
 BehaviorTreeConstPtr BehaviorDatabase::behaviorTree(String const& name) const {
@@ -290,7 +287,7 @@ BehaviorTreeConstPtr BehaviorDatabase::loadTree(String const& name) const {
 
   try {
     BuildContext context;
-    Logger::info("BehaviorDatabase: Building behavior tree '{}'...", name);
+    Logger::debug("BehaviorDatabase: Building behavior tree '{}'...", name);
     auto startSeconds = Time::monotonicTime();
     auto behavior = buildTree(m_configs.get(name), {}, context);
 
@@ -299,7 +296,7 @@ BehaviorTreeConstPtr BehaviorDatabase::loadTree(String const& name) const {
       return *existing;
 
     m_behaviors.set(name, behavior);
-    Logger::info(
+    Logger::debug(
         "BehaviorDatabase: Built '{}' in {} seconds (nodes={}, modulesBuilt={}, moduleCacheHits={}, uniqueModules={}, maxDepth={})",
         name, Time::monotonicTime() - startSeconds, context.nodeCount, context.moduleBuilds, context.moduleCacheHits,
         context.moduleCache.size(), context.maxDepth);
