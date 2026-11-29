@@ -3,6 +3,8 @@
 #include "StarList.hpp"
 #include "StarVector.hpp"
 
+#include <type_traits>
+
 namespace Star {
 
 // Operations for simple scalar lighting.
@@ -350,6 +352,70 @@ void CellularLightArray<LightTraits>::calculateLightSpread(size_t xMin, size_t y
   yMin = yMin - min(yMin, (size_t)ceil(m_spreadMaxAir));
   xMax = min(m_width, xMax + (size_t)ceil(m_spreadMaxAir));
   yMax = min(m_height, yMax + (size_t)ceil(m_spreadMaxAir));
+
+  if constexpr (std::is_same<LightTraits, ColoredLightTraits>::value) {
+    // Colored fast path, bit-identical to the generic loop below: every
+    // neighbour of a cell spreads from the same source value, so its peak
+    // channel and the two per-cell drop ratios are computed once instead of
+    // once per neighbour (4 divisions -> 2), and a dark source -- which
+    // ColoredLightTraits::spread leaves as a no-op -- skips all four
+    // neighbour updates. This loop is the bulk of the lighting thread's CPU.
+    auto spreadInto = [](Vec3F const& lit, Vec3F& dest) {
+      dest = Vec3F(std::max(lit[0], dest[0]), std::max(lit[1], dest[1]), std::max(lit[2], dest[2]));
+    };
+    auto attenuate = [](Vec3F const& src, float drop) {
+      return Vec3F(src[0] - src[0] * drop, src[1] - src[1] * drop, src[2] - src[2] * drop);
+    };
+
+    for (unsigned p = 0; p < m_spreadPasses; ++p) {
+      for (size_t x = xMin + 1; x < xMax - 1; ++x) {
+        size_t xCellOffset = x * m_height;
+        size_t xRightCellOffset = (x + 1) * m_height;
+
+        for (size_t y = yMin + 1; y < yMax - 1; ++y) {
+          auto const& cell = cellAtIndex(xCellOffset + y);
+          Vec3F const source = cell.light;
+          float maxChannel = std::max(source[0], std::max(source[1], source[2]));
+          if (maxChannel <= 0.0f)
+            continue;
+
+          float straightDrop = (cell.obstacle ? dropoffObstacle : dropoffAir) / maxChannel;
+          float diagDrop = (cell.obstacle ? dropoffObstacleDiag : dropoffAirDiag) / maxChannel;
+          Vec3F straight = attenuate(source, straightDrop);
+          Vec3F diag = attenuate(source, diagDrop);
+
+          spreadInto(straight, cellAtIndex(xRightCellOffset + y).light);
+          spreadInto(straight, cellAtIndex(xCellOffset + y + 1).light);
+          spreadInto(diag, cellAtIndex(xRightCellOffset + y + 1).light);
+          spreadInto(diag, cellAtIndex(xRightCellOffset + y - 1).light);
+        }
+      }
+
+      for (size_t x = xMax - 2; x > xMin; --x) {
+        size_t xCellOffset = x * m_height;
+        size_t xLeftCellOffset = (x - 1) * m_height;
+
+        for (size_t y = yMax - 2; y > yMin; --y) {
+          auto const& cell = cellAtIndex(xCellOffset + y);
+          Vec3F const source = cell.light;
+          float maxChannel = std::max(source[0], std::max(source[1], source[2]));
+          if (maxChannel <= 0.0f)
+            continue;
+
+          float straightDrop = (cell.obstacle ? dropoffObstacle : dropoffAir) / maxChannel;
+          float diagDrop = (cell.obstacle ? dropoffObstacleDiag : dropoffAirDiag) / maxChannel;
+          Vec3F straight = attenuate(source, straightDrop);
+          Vec3F diag = attenuate(source, diagDrop);
+
+          spreadInto(straight, cellAtIndex(xLeftCellOffset + y).light);
+          spreadInto(straight, cellAtIndex(xCellOffset + y - 1).light);
+          spreadInto(diag, cellAtIndex(xLeftCellOffset + y + 1).light);
+          spreadInto(diag, cellAtIndex(xLeftCellOffset + y - 1).light);
+        }
+      }
+    }
+    return;
+  }
 
   for (unsigned p = 0; p < m_spreadPasses; ++p) {
     // Spread right and up and diag up right / diag down right

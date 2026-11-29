@@ -21,6 +21,8 @@ SET (star_core_tests_SOURCES
       algorithm_test.cpp
       block_allocator_test.cpp
       blocks_along_line_test.cpp
+      cellular_light_array_test.cpp
+      ${PROJECT_SOURCE_DIR}/base/StarCellularLightArray.cpp
       btree_database_test.cpp
       btree_test.cpp
       byte_array_test.cpp
