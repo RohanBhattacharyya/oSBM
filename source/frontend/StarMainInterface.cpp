@@ -1938,6 +1938,17 @@ void MainInterface::renderCursor() {
     Vec2I tooltipSize = Vec2I(imgDb->imageSize(backgroundImage)) * interfaceScale();
     Vec2I cursorOffset = (Vec2I{0, -m_cursor.size().y()} + rawCursorOffset) * cursorScale;
     Vec2I tooltipOffset = m_cursorScreenIPos + cursorOffset;
+    // The tooltip hangs left of the cursor, which clears vanilla's narrow
+    // main bar but lands on the buttons of the mobile HUD's 2x2 grid of
+    // double-size buttons -- and on touch the virtual cursor stays on the
+    // tapped button. Label the button from just below the grid instead.
+    if (m_config->mobileHud) {
+      if (auto button = hoveredMainBarButton()) {
+        float right = button->first.center()[0] + tooltipSize[0] / 2.0f;
+        right = std::clamp(right, (float)tooltipSize[0], (float)windowWidth());
+        tooltipOffset = Vec2I::round(Vec2F(right, button->second.yMin() - interfaceScale() - tooltipSize[1]));
+      }
+    }
     TextStyle textStyle = config.get("textStyle");
     size_t fontSize = config.get("fontSize").toUInt();
     Vec4B fontColor = jsonToColor(config.get("color")).toRgba();
@@ -1972,6 +1983,38 @@ void MainInterface::renderCursor() {
   } else {
     m_cursorItem->setItem({});
   }
+}
+
+Maybe<pair<RectF, RectF>> MainInterface::hoveredMainBarButton() const {
+  // Returns the hovered button and the bounds of all visible buttons, in
+  // screen coordinates.
+  Vec2F barPos = mainBarPosition();
+  auto screenRect = [&](PolyI const& buttonPoly) {
+    RectF bounds = RectF(buttonPoly.boundBox());
+    return RectF(barPos + bounds.min() * interfaceScale(), barPos + bounds.max() * interfaceScale());
+  };
+  Maybe<RectF> hovered;
+  RectF all = RectF::null();
+  for (auto const* buttonPoly : {&m_config->mainBarInventoryButtonPoly, &m_config->mainBarCraftButtonPoly,
+           &m_config->mainBarCodexButtonPoly, &m_config->mainBarBeamButtonPoly, &m_config->mainBarDeployButtonPoly,
+           &m_config->mainBarQuestLogButtonPoly, &m_config->mainBarMmUpgradeButtonPoly, &m_config->mainBarCollectionsButtonPoly}) {
+    if (buttonPoly->isNull())
+      continue;
+    // Mirror renderMainBar: these two are only drawn in some states.
+    if (buttonPoly == &m_config->mainBarDeployButtonPoly && m_config->mobileHud && !m_client->canBeamDown(true))
+      continue;
+    if (buttonPoly == &m_config->mainBarBeamButtonPoly && m_config->mobileHud && !m_client->canBeamUp() && !m_client->canBeamDown())
+      continue;
+    RectF rect = screenRect(*buttonPoly);
+    if (!rect.intersects(RectF(0, 0, windowWidth(), windowHeight())))
+      continue;
+    all.combine(rect);
+    if (!hovered && overButton(*buttonPoly, m_cursorScreenPos))
+      hovered = rect;
+  }
+  if (!hovered)
+    return {};
+  return pair<RectF, RectF>(*hovered, all);
 }
 
 bool MainInterface::overButton(PolyI const& buttonPoly, Vec2F const& mousePos) const {

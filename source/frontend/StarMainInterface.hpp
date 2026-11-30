@@ -193,6 +193,7 @@ private:
   void renderCursor();
 
   bool overButton(PolyI const& buttonPoly, Vec2F const& mousePos) const;
+  Maybe<pair<RectF, RectF>> hoveredMainBarButton() const;
 
   bool overlayClick(Vec2F const& mousePos, MouseButton mouseButton);
   bool handleActionWheelEvent(ActionWheelEvent const& event);
