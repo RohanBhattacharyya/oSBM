@@ -72,11 +72,19 @@ namespace {
 // Gated on the real mobile-device family, not STAR_PLATFORM_MOBILE: a desktop
 // build using the oSBM launcher path (STAR_PC_MOBILE_LAUNCHER) should keep the
 // desktop 4-thread asset load, not the single-threaded mobile value.
-#if STAR_SYSTEM_FAMILY_MOBILE
-  unsigned const RootLoadThreads = 1;
+// The Switch keeps a single loader: its memory pool is tight and boot-stage
+// peaks are tuned for it. Phones have the cores (and memory) for some
+// parallelism; loading every database serially made a modded boot several
+// times slower than the same databases on desktop.
+unsigned rootLoadThreads() {
+#if defined(STAR_SYSTEM_SWITCH)
+  return 1;
+#elif STAR_SYSTEM_FAMILY_MOBILE
+  return std::clamp(Thread::numberOfProcessors() / 2, 1u, 3u);
 #else
-  unsigned const RootLoadThreads = 4;
+  return 4;
 #endif
+}
 
   String processMemorySummary() {
 #if defined(STAR_SYSTEM_SWITCH)
@@ -493,6 +501,7 @@ void Root::loadMods(StringList modDirectories, bool _reload) {
 }
 
 void Root::fullyLoad() {
+  unsigned const RootLoadThreads = rootLoadThreads();
   Logger::info("Root: Loading everything with {} worker thread(s)", RootLoadThreads);
   Logger::info("Root: Memory before fullyLoad: {}", processMemorySummary());
   m_fullyLoading.store(true);
