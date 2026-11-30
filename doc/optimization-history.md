@@ -550,6 +550,11 @@ emulator (native and arm64 translation) and Ryujinx. Changes, in commit order:
 - The overlapped sim/paint pipeline runs on every platform
   (`overlappedSimulation` config to disable).
 - Server-side plants no longer query wind (render-only).
+- Each world parses the micro dungeons its biomes can place (and their large
+  Tiled tilesets) on a background thread a few seconds after it starts; the
+  first walk into new terrain used to parse them inside the world tick.
+  Disabled on Switch (per-world heaps, tight memory). Idle-priority and
+  duty-cycled variants were tried and finished too late to help.
 
 Tried and reverted: lowering the world server thread's priority, and a time
 budget for background sector pregeneration outside Switch (no measurable gain
