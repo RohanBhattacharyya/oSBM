@@ -88,6 +88,28 @@ The intentional failing controls and final results are retained locally in
   Its measured pixel bounds are `[555, 0, 1052, 719]` in a 1280 by 720 window.
   Parent-pane geometry remains at its normal scale.
 
+### In-game check on Android (emulator)
+
+A later pass repeated the lamp check in the real game rather than a probe.
+Three x86_64 APKs ran on an API 35 emulator (host GPU), with the autopilot
+beaming the vanilla test character to its ship, where the ceiling lamps light
+a dark interior:
+
+- HEAD, unmodified (the emulator reports `OES_texture_float_linear`, so
+  32-bit float storage);
+- HEAD with the extension check forced to "absent" (the half-float path;
+  the log confirms the fallback message);
+- the pre-fix behaviour (extension absent, float textures downgraded to
+  nearest filtering).
+
+The pre-fix build shows the light around the lamps breaking into tile-sized
+rectangles with hard edges, the reported grid. The forced-absent build is
+smooth and matches unmodified HEAD; a daylight cave-edge light profile from
+those two builds agrees to within 0.1 of an 8-bit level. The two forced
+builds came from a temporary local patch that was not committed. Screenshots,
+logs and the patch script are in `build/issue69/android-lamp/`. This is still
+an emulator, not a device that lacks the extension.
+
 ### Commands and results
 
 Run preset builds from `source/`; the other commands below run from the
