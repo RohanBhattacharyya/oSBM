@@ -22,6 +22,9 @@
 #include "StarPlayer.hpp"
 #include "StarEntityFactory.hpp"
 #include "StarBiomeDatabase.hpp"
+#include "StarBiomePlacement.hpp"
+#include "StarDungeonGenerator.hpp"
+#include "StarWorldLayout.hpp"
 #include "StarLiquidTypes.hpp"
 #include "StarFallingBlocksAgent.hpp"
 #include "StarWarpTargetEntity.hpp"
@@ -102,6 +105,7 @@ WorldServer::WorldServer(WorldChunks const& chunks) {
 }
 
 WorldServer::~WorldServer() {
+  stopMicroDungeonPrewarm();
   worldServerLiveCount().fetch_sub(1, std::memory_order_relaxed);
   // Teardown frees this world's data, and doing it with the world's heap
   // current keeps any transient allocation out of the shared heaps.
@@ -127,6 +131,67 @@ WorldServer::~WorldServer() {
   // their frees are safe for the same reason.
   memoryDomainReleaseHeap(m_memoryHeap);
   m_memoryHeap = nullptr;
+}
+
+void WorldServer::startMicroDungeonPrewarm() {
+#ifndef STAR_SYSTEM_SWITCH
+  // (Switch: long-lived allocations must stay on the world's own heap and its
+  // memory pool is tight; it keeps on-demand parsing.)
+  if (m_microDungeonPrewarm || m_microDungeonPrewarmPending || !m_worldTemplate || !m_worldTemplate->worldLayout())
+    return;
+  // Launched from update() a few seconds in, so it never competes with the
+  // world load itself.
+  m_microDungeonPrewarmPending = true;
+  m_microDungeonPrewarmStep = m_currentStep + 300;
+#endif
+}
+
+void WorldServer::launchMicroDungeonPrewarm() {
+#ifndef STAR_SYSTEM_SWITCH
+  m_microDungeonPrewarmPending = false;
+  auto layout = m_worldTemplate ? m_worldTemplate->worldLayout() : WorldLayoutPtr();
+  if (!layout)
+    return;
+  m_microDungeonPrewarmCancel = false;
+  m_microDungeonPrewarm = Thread::invoke("WorldServer::microDungeonPrewarm", [this, layout]() {
+      StringSet names;
+      for (auto const& biome : layout->biomes()) {
+        if (!biome || m_microDungeonPrewarmCancel)
+          continue;
+        for (auto const* placeables : {&biome->surfacePlaceables, &biome->undergroundPlaceables}) {
+          for (auto const& distribution : placeables->itemDistributions) {
+            for (auto const& item : distribution.allItems()) {
+              if (auto dungeons = item.ptr<MicroDungeonNames>())
+                names.addAll(*dungeons);
+            }
+          }
+        }
+      }
+      // Stay well inside the definition cache so prewarming never evicts.
+      List<String> toLoad = names.values();
+      if (toLoad.size() > 48)
+        toLoad.resize(48);
+
+      Logger::info("WorldServer: prewarming {} of {} micro dungeon definition(s)", toLoad.size(), names.size());
+      auto definitions = Root::singleton().dungeonDefinitions();
+      for (auto const& name : toLoad) {
+        if (m_microDungeonPrewarmCancel)
+          return;
+        try {
+          definitions->get(name);
+        } catch (std::exception const& e) {
+          Logger::debug("WorldServer: could not prewarm micro dungeon '{}': {}", name, outputException(e, false));
+        }
+      }
+    });
+#endif
+}
+
+void WorldServer::stopMicroDungeonPrewarm() {
+  m_microDungeonPrewarmCancel = true;
+  if (m_microDungeonPrewarm)
+    m_microDungeonPrewarm.finish();
+  m_microDungeonPrewarm = {};
 }
 
 void WorldServer::setWorldId(String worldId) {
@@ -692,6 +757,8 @@ List<EntityId> WorldServer::entityIds() const {
 }
 
 void WorldServer::update(float dt) {
+  if (m_microDungeonPrewarmPending && m_currentStep >= m_microDungeonPrewarmStep)
+    launchMicroDungeonPrewarm();
   // Runs on this world's own WorldServerThread, which is what makes a
   // single-owner rpmalloc heap safe here.
   MemoryDomain memoryDomain(m_memoryHeap);
@@ -1753,6 +1820,8 @@ void WorldServer::init(bool firstTime) {
     m_worldStorage->unloadAll(true);
     throw WorldServerException("Exception encountered initializing world", e);
   }
+
+  startMicroDungeonPrewarm();
 }
 
 Maybe<unsigned> WorldServer::shouldRunThisStep(String const& timingConfiguration) {

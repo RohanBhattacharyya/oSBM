@@ -383,6 +383,17 @@ private:
   Json m_serverConfig;
 
   WorldTemplatePtr m_worldTemplate;
+
+  // Background parse of the micro-dungeons this world's biomes can place, so
+  // their definitions and Tiled tilesets (large JSON) are not first parsed
+  // mid-tick when the player walks into new terrain.
+  void startMicroDungeonPrewarm();
+  void stopMicroDungeonPrewarm();
+  void launchMicroDungeonPrewarm();
+  bool m_microDungeonPrewarmPending = false;
+  uint64_t m_microDungeonPrewarmStep = 0;
+  ThreadFunction<void> m_microDungeonPrewarm;
+  std::atomic<bool> m_microDungeonPrewarmCancel{false};
   WorldStructure m_centralStructure;
   Vec2F m_playerStart;
   bool m_adjustPlayerStart;

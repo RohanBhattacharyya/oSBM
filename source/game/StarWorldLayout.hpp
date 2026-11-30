@@ -91,6 +91,7 @@ public:
   List<RectI> playerStartSearchRegions() const;
 
   BiomeConstPtr const& getBiome(BiomeIndex index) const;
+  List<BiomeConstPtr> const& biomes() const;
   TerrainSelectorConstPtr const& getTerrainSelector(TerrainSelectorIndex index) const;
 
   // Will return region weighting in order of greatest to least weighting.
@@ -167,6 +168,10 @@ inline BiomeConstPtr const& WorldLayout::getBiome(BiomeIndex index) const {
   if (index == NullBiomeIndex || index > m_biomes.size())
     throw StarException("WorldLayout::getTerrainSelector called with null or out of range BiomeIndex");
   return m_biomes[index - 1];
+}
+
+inline List<BiomeConstPtr> const& WorldLayout::biomes() const {
+  return m_biomes;
 }
 
 inline TerrainSelectorConstPtr const& WorldLayout::getTerrainSelector(TerrainSelectorIndex index) const {
