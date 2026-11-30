@@ -721,9 +721,14 @@ float Plant::branchRotation(float xPos, float rotoffset) const {
 }
 
 void Plant::update(float dt, uint64_t) {
-  m_windTime += dt;
-  m_windTime = std::fmod(m_windTime, 628.32f);
-  m_windLevel = world()->windLevel(Vec2F(m_tilePosition));
+  // Wind only animates rendering (branchRotation) and is not networked; a
+  // server world never renders, and querying the wind for every plant every
+  // tick was a measurable share of the world server tick.
+  if (!world()->isServer()) {
+    m_windTime += dt;
+    m_windTime = std::fmod(m_windTime, 628.32f);
+    m_windLevel = world()->windLevel(Vec2F(m_tilePosition));
+  }
 
   if (isMaster()) {
     if (m_tileDamageStatus.damaged())
