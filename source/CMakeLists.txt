@@ -972,6 +972,9 @@ if(STAR_BUILD_GUI)
     # mirroring the bundled-asset sync the Android/iOS hosts perform.
     set(STAR_SWITCH_ROMFS "${CMAKE_BINARY_DIR}/romfs")
     set(STAR_SWITCH_BUNDLED "${STAR_SWITCH_ROMFS}/bundled_assets")
+    # file(COPY) never removes anything, so a file deleted from assets/ would
+    # otherwise keep shipping in the NRO (and keep patching the game).
+    file(REMOVE_RECURSE "${STAR_SWITCH_BUNDLED}")
     file(MAKE_DIRECTORY "${STAR_SWITCH_BUNDLED}")
     file(COPY "${PROJECT_SOURCE_DIR}/application/mobile/android/host/app/src/main/assets/lang"
          DESTINATION "${STAR_SWITCH_BUNDLED}")
