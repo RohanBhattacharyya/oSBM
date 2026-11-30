@@ -524,3 +524,33 @@ vault with its blocks visible and sustained 60 FPS past the former crash point.
 The test autopilot also skips in-world cinematics so the Ruin route reaches the
 actual arena instead of waiting forever at “Esc to skip”; a targeted run drove
 115 entities, recovered to 49–56 FPS after loading, and peaked near 1.24 GiB.
+
+## 11. November 2026 cross-platform pass
+
+Measured against OpenStarbound 0.1.15.1 and xStarbound 4.7.0.5 on Linux with
+the same save (vanilla and Frackin' Universe 6.5.8), plus a "phone-sim" mode
+(4 E-cores, 25% total CPU quota, Intel iGPU, 60 FPS cap), the Android x86_64
+emulator (native and arm64 translation) and Ryujinx. Changes, in commit order:
+
+- Desktop viewport now follows window resizes (it stayed at the first size).
+- Mobile HUD enlargement is a pixel-aligned pane *render scale*
+  (`osbmRenderScale`), not `?scalenearest` resampling, which drew fractional
+  factors with uneven pixels and off-centre icons; the fitted hotbar stays in
+  the top band instead of dropping over the play area.
+- Scissor changes no longer flush the batch when the pending primitives lie
+  inside their scissor (one draw per widget before).
+- `String::regexMatch` caches compiled patterns (process-wide; a `thread_local`
+  version crashed Switch at boot), asset workers run the full Lua GC only when
+  idle, and desktop exception backtraces resolve symbols only when printed
+  (patch-heavy mods spent a third of world load symbolizing traces).
+- Item builder scripts reuse one Lua context per script; behavior trees load
+  lazily everywhere; Android/iOS root loading uses half the cores (Switch 1).
+- Colored light spreading hoists per-cell work (bit-identical; tested).
+- Crafting panes rebuild their recipe list only when an input changed.
+- The overlapped sim/paint pipeline runs on every platform
+  (`overlappedSimulation` config to disable).
+- Server-side plants no longer query wind (render-only).
+
+Tried and reverted: lowering the world server thread's priority, and a time
+budget for background sector pregeneration outside Switch (no measurable gain
+in walking hitches, which come from on-demand sector generation).
