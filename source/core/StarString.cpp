@@ -7,6 +7,7 @@
 #include <re2/re2.h>
 
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace Star {
@@ -718,28 +719,36 @@ bool String::contains(String const& s, CaseSensitivity cs) const {
 bool String::regexMatch(String const& regex, bool full, bool caseSensitive) const {
   // Callers match many strings against the same few patterns (asset digest
   // and directory ignore lists test every file path); compiling the RE2 per
-  // call was ~13% of startup. Keep a small per-thread cache of compiled
-  // patterns, so no locking is needed and RE2 instances are never shared.
-  thread_local std::unordered_map<std::string, std::unique_ptr<RE2>> s_cache;
+  // call was ~13% of startup. Compiled patterns are cached process-wide (RE2
+  // matching is thread-safe). Deliberately not thread_local: dynamically
+  // initialized TLS objects with destructors crash the Switch build at boot.
+  static std::mutex s_cacheMutex;
+  static std::unordered_map<std::string, std::shared_ptr<RE2>> s_cache;
   std::string key;
   key.reserve(regex.utf8Size() + 1);
   key.push_back(caseSensitive ? '1' : '0');
   key.append(regex.utf8());
 
-  auto it = s_cache.find(key);
-  if (it == s_cache.end()) {
+  std::shared_ptr<RE2> re;
+  {
+    std::lock_guard<std::mutex> lock(s_cacheMutex);
+    auto it = s_cache.find(key);
+    if (it != s_cache.end())
+      re = it->second;
+  }
+  if (!re) {
     re2::RE2::Options options;
     options.set_case_sensitive(caseSensitive);
-    auto re = std::make_unique<RE2>(regex.utf8(), options);
+    re = std::make_shared<RE2>(regex.utf8(), options);
     if (!re->ok())
       throw StringException::format("Invalid regex pattern '{}': {}", regex, re->error());
+    std::lock_guard<std::mutex> lock(s_cacheMutex);
     if (s_cache.size() >= 64)
       s_cache.clear();
-    it = s_cache.emplace(std::move(key), std::move(re)).first;
+    s_cache.emplace(std::move(key), re);
   }
 
-  RE2 const& re = *it->second;
-  return full ? RE2::FullMatch(utf8(), re) : RE2::PartialMatch(utf8(), re);
+  return full ? RE2::FullMatch(utf8(), *re) : RE2::PartialMatch(utf8(), *re);
 }
 int String::compare(String const& s, CaseSensitivity cs) const {
   if (cs == CaseSensitive)
