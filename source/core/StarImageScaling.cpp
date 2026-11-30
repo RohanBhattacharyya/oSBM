@@ -12,9 +12,22 @@ Image scaleNearest(Image const& srcImage, Vec2F const& scale) {
 
   Image destImage(destSize, srcImage.pixelFormat());
 
+  // Upscaling samples at destination pixel centres, so every source pixel
+  // gets an equal share. Rounding the destination corner instead gave the
+  // first row/column a single pixel and the last one an extra pixel, which
+  // shifted the image half a pixel and doubled its top and right outlines
+  // (e.g. the mobile HUD's ?scalenearest=2 buttons). Downscaling keeps the
+  // original mapping so the pixels mods pick out are unchanged.
+  auto sourceIndex = [](unsigned dest, float axisScale) -> int {
+    if (axisScale >= 1.0f)
+      return (int)std::floor(((float)dest + 0.5f) / axisScale);
+    return (int)std::round((float)dest / axisScale);
+  };
+
   for (unsigned y = 0; y < destSize[1]; ++y) {
+    int sy = sourceIndex(y, scale[1]);
     for (unsigned x = 0; x < destSize[0]; ++x)
-      destImage.set({x, y}, srcImage.clamp(Vec2I::round(vdiv(Vec2F(x, y), scale))));
+      destImage.set({x, y}, srcImage.clamp(sourceIndex(x, scale[0]), sy));
   }
   return destImage;
 }
