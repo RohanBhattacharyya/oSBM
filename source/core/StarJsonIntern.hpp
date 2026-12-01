@@ -24,10 +24,15 @@ namespace Star {
 
 // Interning trades load time for resident memory, so it is on by default only
 // where memory is the binding constraint. Measured on a heavily modded asset
-// set (FrackinUniverse), headless:
+// set (FrackinUniverse), headless, before scalar children were hashed by value:
 //
 //   off : loads in  8.1s, 2264MB after fullyLoad
 //   on  : loads in 17.7s, 2024MB after fullyLoad
+//
+// Most of that load cost was hash collisions, not interning itself: every
+// numeric array of one length hashed alike. With the fix the same set loads
+// in 4.97s with interning against 4.66s without (desktop, Dec 2026), and a
+// Galaxy Tab S7 loads it in 8.6s instead of 39.6s.
 //
 // 240MB is 7.5% of the Switch's fixed 3189MB pool, which is the difference
 // between finishing a session and dying of bad_alloc. A desktop has the memory

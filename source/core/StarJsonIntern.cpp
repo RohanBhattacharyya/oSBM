@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 
 namespace Star {
 
@@ -24,6 +25,17 @@ namespace {
     return h;
   }
 
+  // Container access without copying the shared_ptr: arrayPtr()/objectPtr()
+  // return by value, and the atomic reference-count traffic dominated the
+  // collision-chain comparisons. Callers have already checked the type.
+  inline JsonArray const& arrayOf(Json const& v) {
+    return *static_cast<JsonArray const*>(v.payloadPointer());
+  }
+
+  inline JsonObject const& objectOf(Json const& v) {
+    return *static_cast<JsonObject const*>(v.payloadPointer());
+  }
+
   struct InternHash {
     size_t operator()(Json const& v) const {
       size_t h = (size_t)v.type() * 0x100000001b3ull;
@@ -36,19 +48,19 @@ namespace {
           break;
         }
         case Json::Type::Array: {
-          for (auto const& e : *v.arrayPtr())
-            h = mix(h, (size_t)internChildKey(e));
+          for (auto const& e : arrayOf(v))
+            h = mix(h, internChildKey(e));
           break;
         }
         case Json::Type::Object: {
           // Iteration order differs between two equal objects built by
           // different insert orders, so entries are combined commutatively.
           size_t acc = 0;
-          for (auto const& pair : *v.objectPtr()) {
+          for (auto const& pair : objectOf(v)) {
             // The key's hash is already cheap to obtain; mixing it with the
-            // canonical child pointer identifies the entry without touching
-            // the child's contents at all.
-            size_t entry = mix(Star::hash<String>()(pair.first), (size_t)internChildKey(pair.second));
+            // child's key identifies the entry without touching the child's
+            // contents at all.
+            size_t entry = mix(Star::hash<String>()(pair.first), internChildKey(pair.second));
             acc += entry;
           }
           h = mix(h, acc);
@@ -60,12 +72,28 @@ namespace {
       return h;
     }
 
-    // The identity of a child within its parent: canonical pointer for the
-    // interned types, and for scalars a value the pointer space cannot collide
-    // with is unnecessary -- scalars are compared directly by InternEquals, so
-    // this only needs to be stable, not injective.
-    static void const* internChildKey(Json const& v) {
-      return v.payloadPointer();
+    // The identity of a child within its parent: the canonical pointer for
+    // interned types, and the value itself for scalars. Scalars have no
+    // payload pointer, so hashing only the pointer gave every numeric array
+    // of one length (and every object of one shape with scalar values) the
+    // same hash. Large mods have tens of thousands of those, and each insert
+    // then compared against the whole collision chain. It must agree with
+    // InternEquals::childEqual: equal children give equal keys.
+    static size_t internChildKey(Json const& v) {
+      switch (v.type()) {
+        case Json::Type::Null:  return 0x8f1bbcdcbfa53e0bull;
+        case Json::Type::Bool:  return v.toBool() ? 0x2545f4914f6cdd1dull : 0x5851f42d4c957f2dull;
+        case Json::Type::Int:   return mix(0x27d4eb2f165667c5ull, (size_t)v.toInt());
+        case Json::Type::Float: {
+          double d = v.toDouble();
+          if (d == 0.0)
+            d = 0.0; // -0.0 == 0.0, so both must hash alike
+          uint64_t bits;
+          std::memcpy(&bits, &d, sizeof(bits));
+          return mix(0x94d049bb133111ebull, (size_t)bits);
+        }
+        default: return (size_t)v.payloadPointer();
+      }
     }
   };
 
@@ -77,8 +105,8 @@ namespace {
         case Json::Type::String:
           return a.payloadPointer() == b.payloadPointer() || *a.stringPtr() == *b.stringPtr();
         case Json::Type::Array: {
-          auto const& la = *a.arrayPtr();
-          auto const& lb = *b.arrayPtr();
+          auto const& la = arrayOf(a);
+          auto const& lb = arrayOf(b);
           if (la.size() != lb.size())
             return false;
           for (size_t i = 0; i < la.size(); ++i) {
@@ -88,8 +116,8 @@ namespace {
           return true;
         }
         case Json::Type::Object: {
-          auto const& ma = *a.objectPtr();
-          auto const& mb = *b.objectPtr();
+          auto const& ma = objectOf(a);
+          auto const& mb = objectOf(b);
           if (ma.size() != mb.size())
             return false;
           for (auto const& pair : ma) {

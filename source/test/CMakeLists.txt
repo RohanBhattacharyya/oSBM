@@ -37,6 +37,7 @@ SET (star_core_tests_SOURCES
       image_scaling_test.cpp
       ref_ptr_test.cpp
       json_test.cpp
+      json_intern_test.cpp
       flat_hash_test.cpp
       formatted_json_test.cpp
       line_test.cpp
