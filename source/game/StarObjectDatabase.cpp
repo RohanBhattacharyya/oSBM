@@ -362,6 +362,10 @@ StringList ObjectDatabase::allObjects() const {
   return m_paths.keys();
 }
 
+StringMap<String> const& ObjectDatabase::objectPaths() const {
+  return m_paths;
+}
+
 bool ObjectDatabase::isObject(String const& objectName) const {
   return m_paths.contains(objectName);
 }

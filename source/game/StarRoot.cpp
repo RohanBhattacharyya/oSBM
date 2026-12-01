@@ -512,6 +512,20 @@ void Root::fullyLoad() {
 
   loaders.append(workerPool.addWork(swallow(bind(&Root::assets, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::configuration, this))));
+  // Longest first, so no loader thread idles at the end. Items are the
+  // longest chain and wait on objects, so both start first and the object
+  // scan runs beside the item scan instead of inside it.
+  loaders.append(workerPool.addWork(swallow(bind(&Root::objectDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::itemDatabase, this))));
+  // Large and independent.
+  loaders.append(workerPool.addWork(swallow(bind(&Root::monsterDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::damageDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::dungeonDefinitions, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::projectileDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::biomeDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::plantDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::statusEffectDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::npcDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::codexDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::behaviorDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::techDatabase, this))));
@@ -528,28 +542,20 @@ void Root::fullyLoad() {
   loaders.append(workerPool.addWork(swallow(bind(&Root::danceDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::spawnTypeDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::radioMessageDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::collectionDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::statisticsDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::speciesDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::projectileDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::stagehandDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::damageDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::effectSourceDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::statusEffectDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::treasureDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::materialDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::objectDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::npcDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::plantDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::itemDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::monsterDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::vehicleDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::playerFactory, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::entityFactory, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::biomeDatabase, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::liquidsDatabase, this))));
-  loaders.append(workerPool.addWork(swallow(bind(&Root::dungeonDefinitions, this))));
   loaders.append(workerPool.addWork(swallow(bind(&Root::tilesetDatabase, this))));
+  // These wait on items (and collections on monsters). Queued earlier, they
+  // held a loader thread blocked for most of a modded load.
+  loaders.append(workerPool.addWork(swallow(bind(&Root::treasureDatabase, this))));
+  loaders.append(workerPool.addWork(swallow(bind(&Root::collectionDatabase, this))));
 
   auto startSeconds = Time::monotonicTime();
   for (auto& loader : loaders)

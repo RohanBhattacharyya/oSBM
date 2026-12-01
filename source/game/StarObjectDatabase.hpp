@@ -193,6 +193,8 @@ public:
   void cleanup();
 
   StringList allObjects() const;
+  // Object name to its .object asset path, without parsing any config.
+  StringMap<String> const& objectPaths() const;
   bool isObject(String const& name) const;
 
   ObjectConfigPtr getConfig(String const& objectName) const;

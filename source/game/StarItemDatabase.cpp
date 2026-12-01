@@ -27,6 +27,9 @@
 #include "StarUtilityLuaBindings.hpp"
 #include "StarLuaRoot.hpp"
 #include "StarRebuilder.hpp"
+#include "StarTime.hpp"
+
+#include <atomic>
 
 namespace Star {
 
@@ -133,20 +136,43 @@ bool ItemDatabase::canMakeRecipe(ItemRecipe const& recipe, HashMap<ItemDescripto
   return true;
 }
 
+// Items built on a cache miss, for the load summary.
+static std::atomic<size_t> s_itemsBuilt{0};
+
 ItemDatabase::ItemDatabase()
   : m_luaRoot(make_shared<LuaRoot>()), m_rebuilder(make_shared<Rebuilder>("item")) {
   // Keyed by descriptor plus parameters, so randomised and generated items each
   // take their own slot and the key space is effectively unbounded.
 #ifdef STAR_SYSTEM_FAMILY_MOBILE
-  m_itemCache.setMaxSize(1024);
+  size_t const itemCacheSize = 1024;
 #else
-  m_itemCache.setMaxSize(8192);
+  size_t const itemCacheSize = 8192;
 #endif
+  // Recipes build their output item and blueprints build it again. With the
+  // mobile bound, large mods have more recipes than cache slots, so every
+  // output was built twice. Hold them all until loading finishes.
+  m_itemCache.setMaxSize(NPos);
+  size_t const itemsBuiltBefore = s_itemsBuilt.load();
+  double phaseStart = Time::monotonicTime();
+  auto lap = [&phaseStart]() {
+    double now = Time::monotonicTime();
+    double elapsed = now - phaseStart;
+    phaseStart = now;
+    return elapsed;
+  };
   scanItems();
+  double scanSeconds = lap();
   addObjectItems();
+  double objectSeconds = lap();
   addCodexes();
+  double codexSeconds = lap();
   scanRecipes();
+  double recipeSeconds = lap();
   addBlueprints();
+  double blueprintSeconds = lap();
+  m_itemCache.setMaxSize(itemCacheSize);
+  Logger::info("ItemDatabase: items {:.2f}s, object items {:.2f}s, codexes {:.2f}s, recipes {:.2f}s ({}), blueprints {:.2f}s, {} items built",
+      scanSeconds, objectSeconds, codexSeconds, recipeSeconds, m_recipes.size(), blueprintSeconds, s_itemsBuilt.load() - itemsBuiltBefore);
 }
 
 void ItemDatabase::cleanup() {
@@ -261,6 +287,7 @@ ItemPtr ItemDatabase::itemShared(ItemDescriptor descriptor, Maybe<float> level, 
     locker.unlock();
 
     ItemPtr item = tryCreateItem(descriptor, level, seed);
+    ++s_itemsBuilt;
     get<2>(entry) = item->parameters().optUInt("seed"); // Seed could've been changed by the buildscript
 
     locker.lock();
@@ -720,12 +747,17 @@ void ItemDatabase::scanItems() {
 
 void ItemDatabase::addObjectItems() {
   auto objectDatabase = Root::singleton().objectDatabase();
+  auto assets = Root::singleton().assets();
 
-  for (auto const& objectName : objectDatabase->allObjects()) {
-    auto objectConfig = objectDatabase->getConfig(objectName);
-
-    if (objectConfig->hasObjectItem)
-      addObjectDropItem(objectConfig->path, objectConfig->config);
+  // Read the raw object JSON (already parsed by the ObjectDatabase scan)
+  // rather than ObjectDatabase::getConfig, which also parses orientations
+  // and decodes every object's images for its spaces. The drop item only
+  // needs fields from the JSON itself; with large mods the full parse made
+  // this the longest step of startup.
+  for (auto const& pair : objectDatabase->objectPaths()) {
+    Json config = assets->json(pair.second);
+    if (config.getBool("hasObjectItem", true))
+      addObjectDropItem(pair.second, config);
   }
 }
 
