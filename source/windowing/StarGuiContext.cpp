@@ -95,15 +95,17 @@ float GuiContext::interfaceScale() const {
     return *m_interfaceScaleOverride;
 #ifdef STAR_SYSTEM_IOS
   return m_interfaceScale;
-#else
-  float DisplayScale {std::max(1.0f, std::round(getDisplayScale()))};
-#ifdef STAR_SYSTEM_ANDROID
+#elif defined(STAR_SYSTEM_ANDROID)
+  // The render canvas is in physical pixels and the automatic scale is
+  // already derived from its size, so the display density (about 3 on
+  // phones) must not be applied again: multiplying by it pushed every
+  // setting past the cap below and locked the interface to one size.
   // Character creation is about 480 interface pixels tall; leave room for
   // its border and buttons on short landscape displays.
-  return std::min(m_interfaceScale * DisplayScale, std::max(1.0f, windowSize()[1] / 500.0f));
+  return std::min(m_interfaceScale, std::max(1.0f, windowSize()[1] / 500.0f));
 #else
+  float DisplayScale {std::max(1.0f, std::round(getDisplayScale()))};
   return m_interfaceScale * DisplayScale;
-#endif
 #endif
 }
 

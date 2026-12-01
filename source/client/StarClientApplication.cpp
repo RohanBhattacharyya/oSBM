@@ -704,7 +704,15 @@ void ClientApplication::render() {
 
   if (auto interfaceScale = config->get("interfaceScale").optFloat().value(); interfaceScale != 0)
     m_guiContext->setInterfaceScale(interfaceScale);
-#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+#if STAR_SYSTEM_ANDROID
+  else {
+    // The largest scale that still fits character creation (see
+    // GuiContext::interfaceScale), which is what AUTO has always produced
+    // on Android.
+    float shortSide = std::min(m_guiContext->windowWidth(), m_guiContext->windowHeight());
+    m_guiContext->setInterfaceScale(std::max(1.0f, shortSide / 500.0f));
+  }
+#elif STAR_SYSTEM_IOS
   else {
     float shortSide = std::min(m_guiContext->windowWidth(), m_guiContext->windowHeight());
     m_guiContext->setInterfaceScale(std::clamp(shortSide / 500.0f, 1.35f, 2.4f));
