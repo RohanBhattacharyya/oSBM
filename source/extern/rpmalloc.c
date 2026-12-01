@@ -473,6 +473,13 @@ rpmalloc_mapped_bytes(void) {
 #ifndef THREAD_SPAN_LARGE_CACHE_LIMIT
 #define THREAD_SPAN_LARGE_CACHE_LIMIT(span_count) (MAX_THREAD_SPAN_LARGE_CACHE - ((span_count) >> 1))
 #endif
+//! Slots in each global cache. Every span class shares the struct, so it must
+//  hold the largest limit any class uses. Stock rpmalloc sized it by
+//  MAX_THREAD_SPAN_CACHE alone, which is only safe while that is the larger
+//  cache. The Android caps (32 vs 34) made the 2- and 3-span classes write one
+//  slot past the array, over the overflow list head.
+#define GLOBAL_CACHE_SLOTS (GLOBAL_CACHE_MULTIPLIER * \
+	(MAX_THREAD_SPAN_CACHE > MAX_THREAD_SPAN_LARGE_CACHE ? MAX_THREAD_SPAN_CACHE : MAX_THREAD_SPAN_LARGE_CACHE))
 
 _Static_assert((SMALL_GRANULARITY & (SMALL_GRANULARITY - 1)) == 0, "Small granularity must be power of two");
 _Static_assert((SPAN_HEADER_SIZE & (SPAN_HEADER_SIZE - 1)) == 0, "Span header size must be power of two");
@@ -723,7 +730,7 @@ struct global_cache_t {
 	size_t extract_count;
 #endif
 	//! Cached spans
-	span_t* span[GLOBAL_CACHE_MULTIPLIER * MAX_THREAD_SPAN_CACHE];
+	span_t* span[GLOBAL_CACHE_SLOTS];
 	//! Unlimited cache overflow
 	span_t* overflow;
 };
@@ -1717,6 +1724,9 @@ _rpmalloc_global_cache_insert_spans(span_t** span, size_t span_count, size_t cou
 	// the limit, cache_limit - cache->count underflows size_t and the memcpy
 	// below writes far past the array. Cheap guard against a catastrophic and
 	// very hard to diagnose heap corruption.
+	_Static_assert(GLOBAL_CACHE_MULTIPLIER * MAX_THREAD_SPAN_CACHE <= GLOBAL_CACHE_SLOTS &&
+	    GLOBAL_CACHE_MULTIPLIER * THREAD_SPAN_LARGE_CACHE_LIMIT(2) <= GLOBAL_CACHE_SLOTS,
+	    "Global span cache limit exceeds its slots");
 	if ((cache->count + insert_count) > cache_limit)
 		insert_count = (cache_limit > cache->count) ? (cache_limit - cache->count) : 0;
 
