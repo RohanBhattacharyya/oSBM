@@ -559,3 +559,39 @@ emulator (native and arm64 translation) and Ryujinx. Changes, in commit order:
 Tried and reverted: lowering the world server thread's priority, and a time
 budget for background sector pregeneration outside Switch (no measurable gain
 in walking hitches, which come from on-demand sector generation).
+
+## 12. December 2026 modded startup (#67)
+
+A Frackin' Universe player reported startup going from seconds to well over a
+minute on Android. Measured on a Galaxy Tab S7 (Snapdragon 865+, Android 13)
+with FU 6.5.8, full root load:
+
+| Build | FU full load | Vanilla |
+|---|---|---|
+| main (bionic) | 39.6 s | 9.1 s |
+| main with rpmalloc | 42.4 s | 8.8 s |
+| JSON intern hash fix only | 8.6 s | |
+| all changes below | 5.0 s | 0.9 s |
+
+Memory after the FU load fell from about 915MB to 819MB. The x86_64 emulator
+went from 15.6 s to 4.3 s.
+
+- **JSON interning (mobile only, on by default) hashed scalar children by
+  pointer**, and scalars have none, so every numeric array of one length and
+  every same-shaped object with scalar values shared a hash. Each insert then
+  compared against the whole collision chain: about half the load CPU. Scalars
+  now hash by value, and comparisons stop copying `shared_ptr`s.
+- Object drop items read the raw object JSON. `ObjectDatabase::getConfig` also
+  parsed orientations and decoded every object's images for its spaces.
+- The item cache holds every item while the database is built. With the 1024
+  entry mobile bound, recipes and blueprints built each output twice.
+- Root loads objects and items first, longest jobs next, and the databases
+  that wait on items (treasure, collections) last. Collections queued early
+  held one of the three loader threads blocked for most of a modded load.
+
+The allocator was not the cause: rpmalloc was slower than bionic on the tablet
+and within 3% on the emulator, so Android stays on bionic. Testing it found
+that the Android rpmalloc caps (32 small, 34 large) let the 2- and 3-span
+global caches write one slot past their array onto the overflow list head,
+which corrupted the heap on world entry (#72); the array is now sized for the
+larger limit.
