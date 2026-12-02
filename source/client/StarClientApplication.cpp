@@ -39,6 +39,7 @@
 #include "StarVoiceLuaBindings.hpp"
 #include "StarHttpTrustDialog.hpp"
 #include "StarMainInterfaceTypes.hpp"
+#include "StarMobileInterfaceScale.hpp"
 #ifdef STAR_SYSTEM_SWITCH
 #include "StarTextBoxWidget.hpp"
 #include "mobile/switch/StarSwitchPlatform.hpp"
@@ -702,22 +703,13 @@ void ClientApplication::render() {
   renderer->setMainHDR(config->get("hdr").optBool().value(true));
   renderer->switchEffectConfig("interface");
 
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+  // Touch devices pick a position between canvas-derived smallest and
+  // largest scales instead of a fixed scale; see StarMobileInterfaceScale.hpp.
+  m_guiContext->setInterfaceScale(mobileInterfaceScale(m_guiContext->windowSize(), m_guiContext->mobileInterfaceSize()));
+#else
   if (auto interfaceScale = config->get("interfaceScale").optFloat().value(); interfaceScale != 0)
     m_guiContext->setInterfaceScale(interfaceScale);
-#if STAR_SYSTEM_ANDROID
-  else {
-    // The largest scale that still fits character creation (see
-    // GuiContext::interfaceScale), which is what AUTO has always produced
-    // on Android.
-    float shortSide = std::min(m_guiContext->windowWidth(), m_guiContext->windowHeight());
-    m_guiContext->setInterfaceScale(std::max(1.0f, shortSide / 500.0f));
-  }
-#elif STAR_SYSTEM_IOS
-  else {
-    float shortSide = std::min(m_guiContext->windowWidth(), m_guiContext->windowHeight());
-    m_guiContext->setInterfaceScale(std::clamp(shortSide / 500.0f, 1.35f, 2.4f));
-  }
-#else
   else if (m_guiContext->windowWidth() >= m_crossoverRes[0] && m_guiContext->windowHeight() >= m_crossoverRes[1])
     m_guiContext->setInterfaceScale(m_maxInterfaceScale);
   else

@@ -55,6 +55,7 @@ SET (star_core_tests_SOURCES
       texture_atlas_test.cpp
       tooltip_layout_test.cpp
       hud_layout_test.cpp
+      mobile_interface_scale_test.cpp
       serialization_test.cpp
       static_vector_test.cpp
       small_vector_test.cpp

@@ -563,7 +563,13 @@ private:
 
     void setNormalWindow(Vec2U size) override {
 #if defined(STAR_SYSTEM_ANDROID) || defined(STAR_SYSTEM_IOS) || defined(STAR_SYSTEM_SWITCH)
-      parent->setRequestedRenderResolution(size);
+      // There is no window to size on these devices: draw at the native
+      // canvas. Mapping windowedResolution (1000x600 by default) here gave
+      // configurations with no window mode selected a small canvas that
+      // locked the interface scale at 1 (issue #67). Only the fullscreen
+      // resolution setting lowers the canvas.
+      _unused(size);
+      parent->setRequestedRenderResolution({});
 #else
       SDL_SetWindowFullscreen(parent->m_window, false);
       SDL_SetWindowBordered(parent->m_window, true);

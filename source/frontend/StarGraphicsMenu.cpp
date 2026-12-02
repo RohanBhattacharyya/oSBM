@@ -10,6 +10,8 @@
 #include "StarOrderedSet.hpp"
 #include "StarJsonExtra.hpp"
 #include "StarShadersMenu.hpp"
+#include "StarGuiContext.hpp"
+#include "StarMobileInterfaceScale.hpp"
 
 namespace Star {
 
@@ -24,13 +26,20 @@ GraphicsMenu::GraphicsMenu(PaneManager* manager,UniverseClientPtr client)
       [&](Widget*) {
         apply();
         applyWindowSettings();
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+        // The canvas resizes synchronously here, so refresh the interface
+        // size label, which shows the scale for the current canvas.
+        syncGui();
+#endif
       });
   reader.registerCallback("resSlider", [=](Widget*) {
       Vec2U res = m_resList[fetchChild<SliderBarWidget>("resSlider")->val()];
       m_localChanges.set("fullscreenResolution", jsonFromVec2U(res));
-#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS || STAR_SYSTEM_SWITCH
       // On mobile the physical window always stays fullscreen, so the
-      // resolution slider controls the logical render canvas directly.
+      // resolution slider controls the logical render canvas directly. The
+      // window mode checkboxes are hidden there, so select fullscreen here
+      // or the chosen resolution would never apply.
       m_localChanges.set("fullscreen", true);
       m_localChanges.set("borderless", false);
       m_localChanges.set("maximized", false);
@@ -39,7 +48,11 @@ GraphicsMenu::GraphicsMenu(PaneManager* manager,UniverseClientPtr client)
     });
   reader.registerCallback("interfaceScaleSlider", [=](Widget*) {
       auto interfaceScaleSlider = fetchChild<SliderBarWidget>("interfaceScaleSlider");
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+      m_localChanges.set("mobileInterfaceSize", mobileInterfaceSizeAtStep(interfaceScaleSlider->val()));
+#else
       m_localChanges.set("interfaceScale", m_interfaceScaleList[interfaceScaleSlider->val()]);
+#endif
       syncGui();
     });
   reader.registerCallback("zoomSlider", [=](Widget*) {
@@ -129,15 +142,36 @@ GraphicsMenu::GraphicsMenu(PaneManager* manager,UniverseClientPtr client)
 
   m_interfaceScaleList = jsonToFloatList(assets->json("/interface/windowconfig/graphicsmenu.config:interfaceScaleList"));
   m_resList = jsonToVec2UList(assets->json("/interface/windowconfig/graphicsmenu.config:resolutionList"));
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS || STAR_SYSTEM_SWITCH
+  // Rightmost entry: the device's native canvas, stored as 0x0 (a request
+  // of zero draws at the full canvas). The listed resolutions stop at
+  // 2560x1440, which is below native on tablets and QHD phones.
+  m_resList.append(Vec2U());
+#endif
   m_zoomList = jsonToFloatList(assets->json("/interface/windowconfig/graphicsmenu.config:zoomList"));
   m_cameraSpeedList = jsonToFloatList(assets->json("/interface/windowconfig/graphicsmenu.config:cameraSpeedList"));
 
   reader.construct(paneLayout, this);
 
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+  // Smallest at the left, largest at the right, spanning what fits this
+  // device's canvas (see StarMobileInterfaceScale.hpp) instead of the fixed
+  // desktop list, most of which drew identically on phones.
+  fetchChild<SliderBarWidget>("interfaceScaleSlider")->setRange(0, MobileInterfaceSizeSteps - 1, 1);
+#else
   fetchChild<SliderBarWidget>("interfaceScaleSlider")->setRange(0, m_interfaceScaleList.size() - 1, 1);
+#endif
   fetchChild<SliderBarWidget>("resSlider")->setRange(0, m_resList.size() - 1, 1);
   fetchChild<SliderBarWidget>("zoomSlider")->setRange(0, m_zoomList.size() - 1, 1);
   fetchChild<SliderBarWidget>("cameraSpeedSlider")->setRange(0, m_cameraSpeedList.size() - 1, 1);
+
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS || STAR_SYSTEM_SWITCH
+  // The app always fills the screen and only the render canvas changes, so
+  // window modes mean nothing here. Leaving both unticked used to select a
+  // 1000x600 "windowed" canvas that locked the interface at its smallest.
+  for (auto name : {"fullscreenLabel", "fullscreenCheckbox", "borderlessLabel", "borderlessCheckbox"})
+    fetchChild<Widget>(name)->hide();
+#endif
 
   initConfig();
   syncGui();
@@ -193,24 +227,52 @@ void GraphicsMenu::initConfig() {
   for (auto key : ConfigKeys) {
     m_localChanges.set(key, configuration->get(key));
   }
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+  // Resolved rather than read, so settings saved before the size slider
+  // existed open at the size they currently draw at.
+  m_localChanges.set("mobileInterfaceSize", GuiContext::singleton().mobileInterfaceSize());
+#endif
 }
 
 void GraphicsMenu::syncGui() {
   Vec2U res = jsonToVec2U(m_localChanges.get("fullscreenResolution"));
   auto resSlider = fetchChild<SliderBarWidget>("resSlider");
-  auto resIt = std::lower_bound(m_resList.begin(), m_resList.end(), res, [&](Vec2U const& a, Vec2U const& b) {
-      return a[0] * a[1] < b[0] * b[1]; // sort by number of pixels
-    });
-  if (resIt != m_resList.end()) {
-    size_t resIndex = resIt - m_resList.begin();
-    resIndex = std::min(resIndex, m_resList.size() - 1);
-    resSlider->setVal(resIndex, false);
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS || STAR_SYSTEM_SWITCH
+  // Without fullscreen selected the canvas is native too (see
+  // setNormalWindow in the mobile platform), so show that rather than an
+  // unused fullscreenResolution.
+  if (res[0] == 0 || res[1] == 0 || !m_localChanges.get("fullscreen").toBool()) {
+    resSlider->setVal(m_resList.size() - 1, false);
+    fetchChild<LabelWidget>("resValueLabel")->setText("NATIVE");
   } else {
-    resSlider->setVal(m_resList.size() - 1);
+    // The native entry is last and out of pixel-count order; search before it.
+    auto resEnd = m_resList.end() - 1;
+#else
+  {
+    auto resEnd = m_resList.end();
+#endif
+    auto resIt = std::lower_bound(m_resList.begin(), resEnd, res, [&](Vec2U const& a, Vec2U const& b) {
+        return a[0] * a[1] < b[0] * b[1]; // sort by number of pixels
+      });
+    if (resIt != resEnd) {
+      size_t resIndex = resIt - m_resList.begin();
+      resIndex = std::min(resIndex, m_resList.size() - 1);
+      resSlider->setVal(resIndex, false);
+    } else {
+      resSlider->setVal(m_resList.size() - 1);
+    }
+    fetchChild<LabelWidget>("resValueLabel")->setText(strf("{}x{}", res[0], res[1]));
   }
-  fetchChild<LabelWidget>("resValueLabel")->setText(strf("{}x{}", res[0], res[1]));
 
   auto interfaceScaleSlider = fetchChild<SliderBarWidget>("interfaceScaleSlider");
+#if STAR_SYSTEM_ANDROID || STAR_SYSTEM_IOS
+  float interfaceSize = m_localChanges.get("mobileInterfaceSize").toFloat();
+  interfaceScaleSlider->setVal(mobileInterfaceSizeStep(interfaceSize), false);
+  // The scale this position draws at on the current canvas; it follows a
+  // resolution change once that change is applied.
+  float mobileScale = mobileInterfaceScale(GuiContext::singleton().windowSize(), interfaceSize);
+  fetchChild<LabelWidget>("interfaceScaleValueLabel")->setText(strf("{:.2f}x", mobileScale));
+#else
   auto interfaceScale = m_localChanges.get("interfaceScale").optFloat().value();
   auto interfaceScaleIt = std::lower_bound(m_interfaceScaleList.begin(), m_interfaceScaleList.end(), interfaceScale);
   if (interfaceScaleIt != m_interfaceScaleList.end()) {
@@ -220,6 +282,7 @@ void GraphicsMenu::syncGui() {
     interfaceScaleSlider->setVal(m_interfaceScaleList.size() - 1);
   }
   fetchChild<LabelWidget>("interfaceScaleValueLabel")->setText(interfaceScale != 0 ? toString(interfaceScale) : "AUTO");
+#endif
 
   auto zoomSlider = fetchChild<SliderBarWidget>("zoomSlider");
   auto zoomLevel = m_localChanges.get("zoomLevel").toFloat();

@@ -28,6 +28,7 @@ SET (star_windowing_HEADERS
         StarLargeCharPlateWidget.hpp
         StarLayout.hpp
         StarListWidget.hpp
+        StarMobileInterfaceScale.hpp
         StarPane.hpp
         StarPaneManager.hpp
         StarPortraitWidget.hpp

@@ -50,6 +50,11 @@ public:
   void setInterfaceScale(float interfaceScale);
   // Temporary render-only scale, independent of display DPI and mobile caps.
   void setInterfaceScaleOverride(Maybe<float> scale);
+#if defined(STAR_SYSTEM_ANDROID) || defined(STAR_SYSTEM_IOS)
+  // Configured interface size slider position (0 smallest, 1 largest) for
+  // the current canvas; see StarMobileInterfaceScale.hpp.
+  float mobileInterfaceSize() const;
+#endif
 
   Maybe<Vec2I> mousePosition(InputEvent const& event, float pixelRatio) const;
   Maybe<Vec2I> mousePosition(InputEvent const& event) const;

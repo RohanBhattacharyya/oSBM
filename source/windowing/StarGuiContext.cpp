@@ -4,6 +4,7 @@
 #include "StarMixer.hpp"
 #include "StarAssets.hpp"
 #include "StarImageMetadataDatabase.hpp"
+#include "StarMobileInterfaceScale.hpp"
 
 namespace Star {
 
@@ -100,9 +101,9 @@ float GuiContext::interfaceScale() const {
   // already derived from its size, so the display density (about 3 on
   // phones) must not be applied again: multiplying by it pushed every
   // setting past the cap below and locked the interface to one size.
-  // Character creation is about 480 interface pixels tall; leave room for
-  // its border and buttons on short landscape displays.
-  return std::min(m_interfaceScale, std::max(1.0f, windowSize()[1] / 500.0f));
+  // The largest end of the interface size slider, at which the tallest stock
+  // panes (character creation, the ship cockpit) still fit on screen.
+  return std::min(m_interfaceScale, mobileInterfaceScaleRange(windowSize()).largest);
 #else
   float DisplayScale {std::max(1.0f, std::round(getDisplayScale()))};
   return m_interfaceScale * DisplayScale;
@@ -112,6 +113,26 @@ float GuiContext::interfaceScale() const {
 void GuiContext::setInterfaceScale(float interfaceScale) {
   m_interfaceScale = interfaceScale;
 }
+
+#if defined(STAR_SYSTEM_ANDROID) || defined(STAR_SYSTEM_IOS)
+float GuiContext::mobileInterfaceSize() const {
+  auto config = Root::singleton().configuration();
+  Vec2U canvas = windowSize();
+  // What drew before the size slider existed, so untouched settings keep
+  // their size: Android's AUTO filled 500 interface pixels and capped every
+  // setting there; iOS clamped AUTO for tablets and did not cap.
+  float autoScale = mobileInterfaceDefaultScale(canvas);
+  float legacyMaxScale = autoScale;
+#ifdef STAR_SYSTEM_IOS
+  autoScale = std::clamp((float)std::min(canvas[0], canvas[1]) / MobileInterfaceDefaultHeight, 1.35f, 2.4f);
+  legacyMaxScale = mobileInterfaceScaleRange(canvas).largest;
+#endif
+  return Star::mobileInterfaceSize(canvas,
+      config->get("mobileInterfaceSize").optFloat(),
+      config->get("interfaceScale").optFloat().value(),
+      autoScale, legacyMaxScale);
+}
+#endif
 
 void GuiContext::setInterfaceScaleOverride(Maybe<float> scale) {
   m_interfaceScaleOverride = scale;
